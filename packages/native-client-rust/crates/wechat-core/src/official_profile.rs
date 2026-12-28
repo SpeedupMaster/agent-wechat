@@ -94,6 +94,17 @@ fn selected_home(path: &Path, explicit: bool) -> Result<(PathBuf, Option<PathBuf
     Ok((home, selected))
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn is_official_wechat_comm(comm: &str) -> bool {
+    matches!(comm.trim(), "wechat" | "xwechat")
+}
+
+#[cfg(target_os = "linux")]
+fn proc_comm_is_official_wechat(proc_dir: &Path) -> bool {
+    std::fs::read_to_string(proc_dir.join("comm"))
+        .is_ok_and(|comm| is_official_wechat_comm(&comm))
+}
+
 // This supplements the ownership lease. The official app does not honor our lock;
 // --official is the operator's exclusive-handoff instruction, not an OS lock on it.
 #[cfg(target_os = "linux")]
@@ -136,8 +147,17 @@ fn reject_open_profile(home: &Path) -> Result<()> {
         if pid == std::process::id() {
             continue;
         }
-        let Ok(fds) = std::fs::read_dir(process.path().join("fd")) else {
-            continue;
+        let fds = match std::fs::read_dir(process.path().join("fd")) {
+            Ok(fds) => fds,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                // `/proc/<pid>/comm` is world-readable (0444) even when another
+                // UID owns the process and hides `/proc/<pid>/fd`.
+                if proc_comm_is_official_wechat(&process.path()) {
+                    bail!(codes::OFFICIAL_PROFILE_IN_USE);
+                }
+                continue;
+            }
+            Err(_) => continue,
         };
         for fd in fds.flatten() {
             if let Ok(meta) = fd.path().metadata() {
@@ -156,6 +176,20 @@ fn reject_open_profile(_home: &Path) -> Result<()> {
 }
 
 impl Core {
+    /// Enforce the single-writer guard before attaching or starting active
+    /// runtime work on an in-place official Linux profile.
+    pub(super) fn ensure_official_profile_not_open(&self, account: &str) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let record = self.store.account(account)?;
+            if record.storage_mode == "official" {
+                reject_open_profile(&record.profile_path)?;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = account;
+        Ok(())
+    }
     pub(super) fn prefer_profile_login_files(
         &self,
         account: &str,
@@ -854,5 +888,14 @@ mod tests {
             false
         );
         assert!(wechat_store::profile_lease(&account_root).is_err());
+    }
+    #[test]
+    fn official_wechat_comm_matcher_recognizes_desktop_binaries() {
+        assert!(is_official_wechat_comm("wechat\n"));
+        assert!(is_official_wechat_comm("xwechat\n"));
+        assert!(is_official_wechat_comm("wechat"));
+        assert!(!is_official_wechat_comm("agent-wechat\n"));
+        assert!(!is_official_wechat_comm("wechat-hub\n"));
+        assert!(!is_official_wechat_comm("bash\n"));
     }
 }

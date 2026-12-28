@@ -358,42 +358,21 @@ async fn exhausted_automatic_retries_leave_manual_retries_available() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn post_upload_readback_drop_retries_without_reuploading_and_submits_once() {
+async fn batch_send_submits_directly_after_upload_without_cdn_readback() {
     let (_dir, core, cdn, _) = connected(None, png(2));
-    let mut clock = core.media_projection_hooks.batch_resend.install_clock();
-    cdn.failing_downloads.store(2, Ordering::SeqCst);
+    // Failing CDN downloads must never interfere with normal post-upload submission.
+    cdn.failing_downloads.store(10, Ordering::SeqCst);
     let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
-        .send_media_batch("one", "readback-drop", batch(items, true))
+        .send_media_batch("one", "direct-submit-no-readback", batch(items, true))
         .await
         .unwrap();
-
-    // First readback failure happens after upload, before submission.
-    assert_eq!(clock.next_wait().await, Duration::from_secs(2));
-    let item0 = child(&core, &job.id, 0);
-    assert_eq!(item0.state, "failed");
-    assert_eq!(item0.phase, "readback");
-    assert!(item0.retryable);
-    assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1);
-    assert_eq!(cdn.submit_calls.load(Ordering::SeqCst), 0);
-
-    // Retry #1 reuses the saved CDN upload (still 1 upload) and drops readback a second time.
-    clock.advance(Duration::from_secs(2));
-    assert_eq!(clock.next_wait().await, Duration::from_secs(8));
-    assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1);
-    assert_eq!(cdn.submit_calls.load(Ordering::SeqCst), 0);
-
-    // Retry #2 completes readback, submits item 0 once, and finishes items 1 and 2 in order.
-    clock.advance(Duration::from_secs(8));
     wait_batch_idle(&core, &job.id).await;
 
     let done = core.media_job("one", &job.id).unwrap();
     assert_eq!(done.state, "accepted");
     assert_eq!(cdn.uploads.load(Ordering::SeqCst), 3);
     assert_eq!(cdn.submit_calls.load(Ordering::SeqCst), 3);
-    let item0 = child(&core, &job.id, 0);
-    assert_eq!(item0.attempts, 1);
-    assert_eq!(item0.automatic_retries(), 2);
     let expected: Vec<_> = (0..3)
         .map(|i| client_id(&core, &child(&core, &job.id, i)))
         .collect();
@@ -711,13 +690,13 @@ async fn outage_skips_auto_retries_for_later_items_until_an_item_succeeds() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn outage_suppression_survives_pause_and_resume_and_resets_on_manual_retry() {
-    let (_dir, core, cdn, starts) = connected(Some(Hold::Readback), png(2));
+    let (_dir, core, cdn, starts) = connected(Some(Hold::Route), png(2));
     let mut clock = core.media_projection_hooks.batch_resend.install_clock();
-    // Item 0 fails 3 route lookups (exhausting auto-retries); item 1 reaches readback, where we
-    // trigger a disconnect and a readback drop so item 1 fails without auto-retries and item 2
+    // Item 0 fails 3 route lookups (exhausting auto-retries); item 1 pauses at its 4th route
+    // lookup where we trigger a disconnect so item 1 fails without auto-retries and item 2
     // pauses the batch while suppression is persisted.
-    cdn.unreachable.store(3, Ordering::SeqCst);
-    cdn.failing_downloads.store(1, Ordering::SeqCst);
+    cdn.unreachable.store(4, Ordering::SeqCst);
+    cdn.hold_on_route.store(4, Ordering::SeqCst);
     let items = (0..4).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "outage-pause-resume", batch(items, true))
@@ -731,10 +710,11 @@ async fn outage_suppression_survives_pause_and_resume_and_resets_on_manual_retry
 
     assert_eq!(
         starts.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Hold::Readback
+        Hold::Route
     );
     core.disconnect("one").unwrap();
     cdn.unreachable.store(10, Ordering::SeqCst);
+    cdn.hold_on_route.store(0, Ordering::SeqCst);
     cdn.release();
     wait_batch_idle(&core, &job.id).await;
 
@@ -774,7 +754,6 @@ async fn outage_suppression_survives_pause_and_resume_and_resets_on_manual_retry
 
     // A manual batch retry clears suppression so item 0 gets automatic retries again.
     cdn.unreachable.store(1, Ordering::SeqCst);
-    cdn.failing_downloads.store(0, Ordering::SeqCst);
     core.retry_media_job("one", &job.id).unwrap();
     assert_eq!(clock.next_wait().await, Duration::from_secs(2));
     clock.advance(Duration::from_secs(2));

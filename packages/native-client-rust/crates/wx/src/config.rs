@@ -124,7 +124,7 @@ impl ServerConfig {
             tls_cert_file: None,
             tls_key_file: None,
             session_renewal_seconds: None,
-            computer_name: wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned(),
+            computer_name: wechat_core::Core::default_computer_name(),
             allow_unsafe_protocol: false,
         }
     }
@@ -303,7 +303,7 @@ pub fn resolve_with_source(
     };
     let computer_name = env_computer_name
         .or(file_computer_name)
-        .unwrap_or_else(|| wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned());
+        .unwrap_or_else(wechat_core::Core::default_computer_name);
     Ok((
         ServerConfig {
             schema_version: 1,
@@ -398,11 +398,24 @@ mod tests {
             ..Default::default()
         };
         std::fs::write(&config, "schemaVersion=1\n").unwrap();
+        let expected_default = wechat_core::Core::default_computer_name();
         assert_eq!(
             resolve(&Overrides::default(), &base_env, t.path())
                 .unwrap()
                 .computer_name,
-            "agent-wechat"
+            expected_default
+        );
+        assert_eq!(
+            ServerConfig::fallback(
+                config.clone(),
+                false,
+                t.path().to_owned(),
+                t.path().join("api-token"),
+                false,
+                "127.0.0.1:6174".parse().unwrap(),
+            )
+            .computer_name,
+            expected_default
         );
         std::fs::write(&config, "schemaVersion=1\ncomputerName='  Home Box  '\n").unwrap();
         assert_eq!(

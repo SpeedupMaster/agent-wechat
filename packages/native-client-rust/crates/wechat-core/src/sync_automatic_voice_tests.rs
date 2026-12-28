@@ -31,12 +31,12 @@ fn received_media_uses_each_advertised_variant_size_and_keeps_thumbnails_automat
         .unwrap();
     for (server, kind, content, expected) in [
             (300, 3, "<msg><img aeskey='09090909090909090909090909090909' cdnmidimgurl='synthetic-standard' length='100' cdnbigimgurl='synthetic-original' hdlength='101' cdnthumburl='synthetic-thumb' cdnthumbaeskey='09090909090909090909090909090909'/></msg>", vec!["standard", "thumbnail"]),
-            (301, 43, "<msg><videomsg aeskey='09090909090909090909090909090909' cdnvideourl='synthetic-video' length='100' cdnrawvideourl='synthetic-original-video' cdnrawvideoaeskey='09090909090909090909090909090909' rawlength='101' cdnthumburl='synthetic-video-thumb' cdnthumbaeskey='09090909090909090909090909090909'/></msg>", vec!["normal", "thumbnail"]),
-            (302, 49, "<msg><appmsg><title>small.txt</title><type>6</type><appattach><totallen>80</totallen><cdnattachurl>synthetic-file</cdnattachurl><aeskey>09090909090909090909090909090909</aeskey></appattach></appmsg></msg>", vec!["original"]),
+            (301, 43, "<msg><videomsg aeskey='09090909090909090909090909090909' cdnvideourl='synthetic-video' length='100' cdnrawvideourl='synthetic-original-video' cdnrawvideoaeskey='09090909090909090909090909090909' rawlength='101' cdnthumburl='synthetic-video-thumb' cdnthumbaeskey='09090909090909090909090909090909'/></msg>", vec!["thumbnail"]),
+            (302, 49, "<msg><appmsg><title>small.txt</title><type>6</type><appattach><totallen>80</totallen><cdnattachurl>synthetic-file</cdnattachurl><aeskey>09090909090909090909090909090909</aeskey></appattach></appmsg></msg>", vec![]),
             (303, 3, "<msg><img aeskey='09090909090909090909090909090909' cdnmidimgurl='unknown-standard' cdnbigimgurl='unknown-original' cdnthumburl='unknown-thumb' cdnthumbaeskey='09090909090909090909090909090909'/></msg>", vec!["thumbnail"]),
             (304, 49, "<msg><appmsg><title>unknown.txt</title><type>6</type><appattach><cdnattachurl>unknown-file</cdnattachurl><aeskey>09090909090909090909090909090909</aeskey></appattach></appmsg></msg>", vec![]),
-            (305, 3, "<msg><img aeskey='09090909090909090909090909090909' cdnbigimgurl='small-original' hdlength='100'/></msg>", vec!["original"]),
-            (306, 43, "<msg><videomsg cdnrawvideourl='small-original-video' cdnrawvideoaeskey='09090909090909090909090909090909' rawlength='100'/></msg>", vec!["original"]),
+            (305, 3, "<msg><img aeskey='09090909090909090909090909090909' cdnbigimgurl='small-original' hdlength='100'/></msg>", vec![]),
+            (306, 43, "<msg><videomsg cdnrawvideourl='small-original-video' cdnrawvideoaeskey='09090909090909090909090909090909' rawlength='100'/></msg>", vec![]),
         ] {
             core.apply_received_sync_command("one", &add(kind, "peer", "synthetic_self", content.as_bytes(), server, 100), &format!("media-{server}"), "live").unwrap();
             let mut qualities = store.runtime_prefix("one", "received-media:", 100).unwrap().iter().filter_map(|(_, bytes)| {
@@ -86,6 +86,24 @@ fn lowering_the_limit_before_admission_prevents_a_pending_automatic_transfer() {
         .unwrap()
         .is_empty());
     assert!(store.queued_media_jobs("one").unwrap().is_empty());
+}
+#[test]
+fn zero_auto_download_limit_suppresses_automatic_voice_downloads() {
+    let (_temporary, store, core) = fixture();
+    store
+        .set_account_settings(
+            "one",
+            &wechat_store::AccountSettings {
+                auto_download_max_bytes: 0,
+            },
+        )
+        .unwrap();
+    core.apply_received_sync_command("one", &voice(205), "voice-zero-limit", "live")
+        .unwrap();
+    assert!(store
+        .runtime_prefix("one", "received-voice:", 100)
+        .unwrap()
+        .is_empty());
 }
 #[test]
 fn received_voice_queues_one_bound_playback_download_without_a_client() {

@@ -71,6 +71,7 @@ pub(crate) fn image_request(
         p::uint(11, u64::from(image.original.is_some())),
         p::int32(12, 2),
         p::int32(13, 0),
+        p::bytes(14, crate::wire::DEFAULT_MSG_SOURCE.as_bytes()),
         p::bytes(15, original_id),
         p::bytes(16, image.standard.descriptor.file_id.as_bytes()),
         p::bytes(17, hex::encode(&main.descriptor.aes_key).as_bytes()),

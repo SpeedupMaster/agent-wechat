@@ -191,7 +191,11 @@ async fn fetch(url: url::Url, http: &dyn HttpTransport) -> Result<Vec<u8>> {
         .send(HttpRequest {
             method: HttpMethod::Get,
             url,
-            headers: vec![("Accept-Encoding".into(), "identity".into())],
+            headers: vec![
+                ("Accept".into(), "*/*".into()),
+                ("Accept-Encoding".into(), "identity".into()),
+                ("User-Agent".into(), "MicroMessenger Client".into()),
+            ],
             body: Vec::new(),
             timeout: Duration::from_secs(30),
             max_response_bytes: MAX_CONTACT_REMARK_IMAGE_BYTES,

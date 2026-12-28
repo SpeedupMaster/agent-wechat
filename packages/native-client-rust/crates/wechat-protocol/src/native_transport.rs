@@ -277,6 +277,7 @@ impl NativeHttpTransport {
     ) -> Result<reqwest::Client> {
         let mut builder = reqwest::Client::builder()
             .http1_only()
+            .http1_title_case_headers()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
@@ -1229,5 +1230,47 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.to_string(), "async sink refused");
         assert_eq!(stopped.pieces.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn emits_title_case_http1_headers_on_the_wire() {
+        let captured = Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = captured.clone();
+        let (address, _, _) = serve(move |head| {
+            *sink.lock().unwrap() = head.to_owned();
+            Some(ok("ok"))
+        })
+        .await;
+        let http = NativeHttpTransport::new(DestinationPolicy::System).unwrap();
+        let response = http
+            .send(HttpRequest {
+                method: HttpMethod::Post,
+                url: Url::parse(&format!("http://{address}/mmtls/01020304")).unwrap(),
+                headers: vec![
+                    ("Content-Type".into(), "application/octet-stream".into()),
+                    ("User-Agent".into(), "MicroMessenger Client".into()),
+                    ("Upgrade".into(), "mmtls".into()),
+                    ("Accept".into(), "*/*".into()),
+                    ("C-Seq".into(), "42".into()),
+                ],
+                body: b"wire".to_vec(),
+                timeout: Duration::from_secs(5),
+                max_response_bytes: 1024,
+            })
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+        let head = captured.lock().unwrap().clone();
+        for expected in [
+            "\r\nHost: ",
+            "\r\nContent-Type: application/octet-stream",
+            "\r\nUser-Agent: MicroMessenger Client",
+            "\r\nUpgrade: mmtls",
+            "\r\nAccept: */*",
+            "\r\nC-Seq: 42",
+            "\r\nContent-Length: 4",
+        ] {
+            assert!(head.contains(expected), "missing {expected:?} in:\n{head}");
+        }
     }
 }

@@ -15,6 +15,7 @@ import { suppressWeChatPair, initializeWeChatPairGuard, trackWeChatIdentity } fr
 import { NativeCallService } from "./calls-service.ts";
 import { registerNativeCallTool } from "./calls-tool.ts";
 import { startNativeMonitor } from "./native-monitor-service.ts";
+import { DISABLED_NATIVE_PACING } from "./native-pacing.ts";
 import { setWeChatRuntime } from "./runtime.ts";
 import { listWeChatAccountIds, resolveWeChatAccount, type WeChatConfig } from "./types.ts";
 import { nativeConfigurationKey, nativeConnectionKey } from "./native-secrets.ts";
@@ -464,6 +465,7 @@ test("startNativeMonitor keeps processing incoming messages after an unrelated s
     setStatus: () => {},
     log: { error: (line: string) => errors.push(line) },
     cfg: currentCfg,
+    pacing: DISABLED_NATIVE_PACING,
   });
 
   const waitUntil = async (predicate: () => boolean, label: string) => {

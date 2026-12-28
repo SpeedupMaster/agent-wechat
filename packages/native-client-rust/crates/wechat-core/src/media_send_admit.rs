@@ -45,11 +45,20 @@ impl Core {
         } = checked;
         let job_key = format!("send:{key}");
         let id = format!("job_{}", uuid::Uuid::new_v4());
+        let created_at = u32::try_from(self.now_unix())
+            .map_err(|_| anyhow::anyhow!("clock out of range"))?;
+        let client_id = if request.kind == MediaKind::Voice {
+            // CGI 127 (uploadvoice) restricts ClientMsgId to 16..=128 ASCII alphanumeric/_/- chars.
+            let seq = u64::from_le_bytes(wechat_protocol::crypto::random::<8>()?).max(1);
+            format!("{created_at}_{seq:016x}")
+        } else {
+            let seq = u32::from_le_bytes(wechat_protocol::crypto::random::<4>()?).max(1);
+            format!("{}_{created_at}_{seq}", request.thread_id)
+        };
         let mut plan = SendPlan {
             request: request.sealed(),
-            client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
-            created_at: u32::try_from(self.now_unix())
-                .map_err(|_| anyhow::anyhow!("clock out of range"))?,
+            client_id,
+            created_at,
             material: None,
             reservation: None,
             file_upload_progress_id: None,

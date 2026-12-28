@@ -153,6 +153,14 @@ struct Hosts {
 
 impl HttpTransport for Hosts {
     fn send<'a>(&'a self, request: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
+        assert!(request
+            .headers
+            .iter()
+            .any(|(k, v)| k == "User-Agent" && v == "MicroMessenger Client"));
+        assert!(request
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Accept" && v == "*/*"));
         self.seen.lock().unwrap().push(request.url.to_string());
         let host = request.url.host_str().unwrap().to_owned();
         let reply = if self.mismatched.contains(&host.as_str()) {

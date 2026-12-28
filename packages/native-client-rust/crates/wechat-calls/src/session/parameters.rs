@@ -1,9 +1,27 @@
-//! Call request advertisements for this implementation.
+//! Call request advertisements aligned with the Linux x86_64 desktop client.
 use super::*;
+use std::fmt::Write as _;
 use wechat_protocol::{
     calls::voice_offer::{VideoOfferOptions, VoiceOffer},
     crypto,
 };
+
+/// Client version matching the Linux x86_64 desktop profile (`0xf2741d1a`).
+const LINUX_CLIENT_VERSION: i32 = -227_271_398;
+const LINUX_KERNEL_RELEASE: &[u8] = b"6.1.0";
+
+/// Generate a 16-byte Linux cloud device identifier (`'l'` + 15 lowercase hex digits),
+/// matching `DeviceProfile::generate`.
+fn generate_cloud_device_id() -> Result<Vec<u8>> {
+    let bytes = crypto::random::<8>()?;
+    let mut id = String::with_capacity(17);
+    id.push('l');
+    for byte in bytes {
+        let _ = write!(&mut id, "{byte:02x}");
+    }
+    id.truncate(16);
+    Ok(id.into_bytes())
+}
 
 /// Independent Linux SDK metadata for the selected direct voice subset. It
 /// advertises our supported codec/layout, not another client's copied identity.
@@ -27,18 +45,18 @@ pub fn independent_video_parameters(conference: bool) -> Result<VoiceParameters>
 }
 
 fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Result<VoiceParameters> {
-    let major = env!("CARGO_PKG_VERSION_MAJOR").parse::<u8>()?;
-    let minor = env!("CARGO_PKG_VERSION_MINOR").parse::<u8>()?;
-    let patch = env!("CARGO_PKG_VERSION_PATCH").parse::<u8>()?;
-    let version = i32::from_be_bytes([major, minor, patch, 0]);
     let offer = match video {
-        Some(options) if !conference => {
-            VoiceOffer::from_owned_random_video_hd(version, crypto::random::<32>()?, options)?
-        }
-        Some(options) => {
-            VoiceOffer::from_owned_random_video(version, crypto::random::<32>()?, options)?
-        }
-        None => VoiceOffer::from_owned_random(version, crypto::random::<32>()?)?,
+        Some(options) if !conference => VoiceOffer::from_owned_random_video_hd(
+            LINUX_CLIENT_VERSION,
+            crypto::random::<32>()?,
+            options,
+        )?,
+        Some(options) => VoiceOffer::from_owned_random_video(
+            LINUX_CLIENT_VERSION,
+            crypto::random::<32>()?,
+            options,
+        )?,
+        None => VoiceOffer::from_owned_random(LINUX_CLIENT_VERSION, crypto::random::<32>()?)?,
     };
     let sdk = offer.sdk_info().to_vec();
     let group = p::message(&[
@@ -51,11 +69,11 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
         p::uint(7, 0),
     ])?;
     let device = p::message(&[
-        p::bytes(1, b"agent-wechat"),
-        p::bytes(2, b"native"),
-        p::bytes(3, env!("CARGO_PKG_VERSION").as_bytes()),
+        p::bytes(1, b"Linux"),
+        p::bytes(2, b"PC"),
+        p::bytes(3, LINUX_KERNEL_RELEASE),
         p::bytes(4, &[]),
-        p::bytes(5, b"agent-wechat"),
+        p::bytes(5, b"Linux"),
         p::uint(
             7,
             std::thread::available_parallelism().map_or(1, usize::from) as u64,
@@ -68,7 +86,7 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
                 1500
             },
         ),
-        p::bytes(9, std::env::consts::ARCH.as_bytes()),
+        p::bytes(9, b"x86_64"),
     ])?;
     Ok(VoiceParameters {
         sdk,
@@ -97,7 +115,7 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
             0
         },
         nics: vec![],
-        cloud_device_id: b"Ldeviceid".to_vec(),
+        cloud_device_id: generate_cloud_device_id()?,
         app_config_version: 1,
     })
 }
@@ -181,6 +199,51 @@ fn format_direct_video_cap_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_parameters_align_linux_x86_64_metadata_and_cloud_device_id() {
+        let voice = independent_voice_parameters().unwrap();
+        let direct_video = independent_video_parameters(false).unwrap();
+        let conf_video = independent_video_parameters(true).unwrap();
+
+        for params in [&voice, &direct_video, &conf_video] {
+            params.inputs().validate().unwrap();
+
+            let sdk = fields(&params.sdk).unwrap();
+            assert_eq!(number(&sdk, 1, None).unwrap(), 0x0500_00cb);
+            assert_eq!(
+                p::optional_data(&sdk, 2).unwrap(),
+                Some(b"0xf2741d1a".as_slice())
+            );
+
+            let engine = fields(&params.engine_capability).unwrap();
+            assert_eq!(
+                number(&engine, 27, None).unwrap() as i64,
+                i64::from(LINUX_CLIENT_VERSION)
+            );
+
+            let dev = fields(&params.device).unwrap();
+            assert_eq!(p::optional_data(&dev, 1).unwrap(), Some(b"Linux".as_slice()));
+            assert_eq!(p::optional_data(&dev, 2).unwrap(), Some(b"PC".as_slice()));
+            assert_eq!(
+                p::optional_data(&dev, 3).unwrap(),
+                Some(LINUX_KERNEL_RELEASE)
+            );
+            assert_eq!(p::optional_data(&dev, 5).unwrap(), Some(b"Linux".as_slice()));
+            assert_eq!(
+                p::optional_data(&dev, 9).unwrap(),
+                Some(b"x86_64".as_slice())
+            );
+
+            assert_eq!(params.cloud_device_id.len(), 16);
+            assert_eq!(params.cloud_device_id[0], b'l');
+            assert!(params.cloud_device_id[1..]
+                .iter()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+            assert_ne!(params.cloud_device_id.as_slice(), b"Ldeviceid");
+        }
+        assert_ne!(voice.cloud_device_id, direct_video.cloud_device_id);
+    }
 
     #[test]
     fn direct_video_cap_info_and_orientation_distinguish_desktop_phone_and_clamped_values() {

@@ -18,6 +18,7 @@ import {
 import { createWeChatMediaHandlers, wechatMediaActions } from "./outbound-options.ts";
 import { sendWeChatMedia, sendWeChatMediaBatch } from "./outbound-media.ts";
 import { NativeMediaJobInspectionError } from "./native-media-send.ts";
+import { DISABLED_NATIVE_PACING, setDefaultNativePacing } from "./native-pacing.ts";
 import { stopNativeHost } from "./native-host.ts";
 import { nativeReplyMessageId, nativeReplyReference, parseWeChatReplyTo } from "./outbound-reply.ts";
 import { nativeSourceMessageSid } from "./native-prepared-boundary.ts";
@@ -293,6 +294,7 @@ function makeNativeCfg() {
 }
 
 test("photo, video and photo/video batch replies put quote on media send and leave text unquoted", async (t) => {
+  t.after(setDefaultNativePacing(DISABLED_NATIVE_PACING));
   await stopNativeHost();
   t.after(stopNativeHost);
   const dir = await mkdtemp(join(tmpdir(), "wechat-media-reply-"));
@@ -562,6 +564,7 @@ test("photo, video and photo/video batch replies put quote on media send and lea
 });
 
 test("voice replies quote directly and file replies quote accompanying text", async (t) => {
+  t.after(setDefaultNativePacing(DISABLED_NATIVE_PACING));
   await stopNativeHost();
   t.after(stopNativeHost);
   const dir = await mkdtemp(join(tmpdir(), "wechat-file-voice-reply-"));
@@ -660,24 +663,26 @@ test("voice replies quote directly and file replies quote accompanying text", as
   const expectedQuote: QuoteSendReference = { messageId: dmOriginal.id, serverId: dmOriginal.serverId ?? "" };
   const handlers = createWeChatMediaHandlers();
 
-  // 1. Voice without text: voice carries quote directly with recording indicator, no text sent.
+  // 1. Voice without text: voice carries quote directly with typing indicator (no short recording flash), no text sent.
   typingCalls.length = 0;
   await sendWeChatMedia(cfg, "wxid_peer", "", voice, true, "voice-only-key", { replyToId: dmOriginal.id });
   assert.equal(submissions.length, 1);
   assert.equal((submissions[0].body as MediaSendRequest).kind, "voice");
   assert.deepEqual((submissions[0].body as MediaSendRequest).quote, expectedQuote);
   assert.deepEqual(typingCalls, [
-    { active: true, mode: "recording" },
-    { active: false, mode: "recording" },
+    { active: true, mode: "typing" },
+    { active: false, mode: "typing" },
   ]);
 
-  // 2. Voice + text: voice carries quote directly, follow-up text is unquoted.
+  // 2. Voice + text: voice carries quote directly, follow-up text is unquoted and suppresses redundant StopTyping.
   submissions.length = 0;
+  typingCalls.length = 0;
   await sendWeChatMedia(cfg, "wxid_peer", "Voice summary", voice, true, "voice-text-key", { replyToId: dmOriginal.id });
   assert.equal(submissions.length, 2);
   assert.equal((submissions[0].body as MediaSendRequest).kind, "voice");
   assert.deepEqual((submissions[0].body as MediaSendRequest).quote, expectedQuote);
   assert.deepEqual(submissions[1].body, { threadId: "wxid_peer", text: "Voice summary" });
+  assert.deepEqual(typingCalls, [{ active: true, mode: "typing" }]);
 
   // 3. Multi-voice reply (with and without text): sent sequentially, only the first voice carries quote, text unquoted.
   submissions.length = 0;

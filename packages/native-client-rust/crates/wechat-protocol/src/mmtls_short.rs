@@ -147,3 +147,281 @@ fn prepare_short_exchange_at_inner(
     )?);
     Ok((hello, extensions, wire))
 }
+
+struct CachedShortLink {
+    host: String,
+    access_psk: Vec<u8>,
+    tickets: ZeroizingTickets,
+    next_ticket: usize,
+    certificate_region: Option<u32>,
+    issued_ms: u64,
+    /// Wall-clock issue time, when the issuer had one.
+    issued_unix_ms: Option<u64>,
+}
+
+impl Drop for CachedShortLink {
+    fn drop(&mut self) {
+        self.access_psk.zeroize();
+    }
+}
+
+impl CachedShortLink {
+    fn ticket_reusable(&self, ticket: &Ticket, now_ms: u64) -> bool {
+        let lifetime_ms = u64::from(ticket.lifetime)
+            .saturating_mul(1000)
+            .saturating_sub(SHORT_LINK_EXPIRY_MARGIN.as_millis() as u64)
+            .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
+        now_ms.saturating_sub(self.issued_ms) < lifetime_ms
+    }
+
+    fn next_reusable(&mut self, host: &str, now_ms: u64) -> Option<ShortSession> {
+        if self.host != host || self.tickets.0.is_empty() {
+            return None;
+        }
+        let len = self.tickets.0.len();
+        let start = self.next_ticket % len;
+        for offset in 0..len {
+            let index = (start + offset) % len;
+            let ticket = &self.tickets.0[index];
+            if self.ticket_reusable(ticket, now_ms) {
+                self.next_ticket = (index + 1) % len;
+                return Some(ShortSession {
+                    access_psk: self.access_psk.clone(),
+                    ticket: ticket.clone(),
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether the ticket is younger than `max_age` on both clocks. A
+    /// monotonic clock may pause while the host sleeps, and a wall clock may be
+    /// set; a ticket from the future, or of unknown wall age, is not younger.
+    fn younger_than(&self, max_age: Duration, now_ms: u64, now_unix_ms: u64) -> bool {
+        let max_age_ms = max_age.as_millis() as u64;
+        let younger =
+            |now: u64, issued: u64| now.checked_sub(issued).is_some_and(|age| age < max_age_ms);
+        younger(now_ms, self.issued_ms)
+            && self
+                .issued_unix_ms
+                .is_some_and(|issued| younger(now_unix_ms, issued))
+    }
+}
+
+/// The short-link resumption tickets an account's owner or prelogin flow reuses
+/// between requests. The long-link handshake issues an access PSK and `1..=4`
+/// tickets with lifetimes; short-link requests rotate through them, so a new
+/// long-link handshake is only needed when no ticket is cached for the host,
+/// the cached tickets are near expiry or too old for the request, or a short
+/// exchange that used one failed. Held only in memory and zeroized when replaced.
+#[derive(Default)]
+pub(crate) struct ShortLinkCache {
+    entry: std::sync::Mutex<Option<CachedShortLink>>,
+}
+
+impl ShortLinkCache {
+    /// A clone of the next reusable cached ticket for `host`.
+    pub(crate) fn get_at_ms(&self, host: &str, now_ms: u64) -> Option<ShortSession> {
+        let mut entry = self.entry.lock().ok()?;
+        entry.as_mut()?.next_reusable(host, now_ms)
+    }
+
+    /// The next reusable cached ticket and certificate region for `host`.
+    pub(crate) fn get_with_region(
+        &self,
+        host: &str,
+        clock: &dyn Clock,
+    ) -> Option<(ShortSession, u32)> {
+        let now_ms = clock.monotonic_ms();
+        let mut entry = self.entry.lock().ok()?;
+        let cached = entry.as_mut()?;
+        let region = cached.certificate_region?;
+        cached
+            .next_reusable(host, now_ms)
+            .map(|session| (session, region))
+    }
+
+    /// The next reusable cached ticket for `host` while fresh enough for a call.
+    pub(crate) fn get_for_call(&self, host: &str, clock: &dyn Clock) -> Option<ShortSession> {
+        let now_ms = clock.monotonic_ms();
+        let now_unix_ms = clock.unix_time_ms().ok()?;
+        let mut entry = self.entry.lock().ok()?;
+        let cached = entry.as_mut()?;
+        if !cached.younger_than(CALL_SHORT_LINK_MAX_REUSE, now_ms, now_unix_ms) {
+            return None;
+        }
+        cached.next_reusable(host, now_ms)
+    }
+
+    /// Remember all tickets and region from a long-link handshake to `host`.
+    pub(crate) fn put_session(&self, host: &str, session: &AsyncSession, clock: &dyn Clock) {
+        let tickets = if session.core.tickets.0.is_empty() {
+            vec![session.short.ticket.clone()]
+        } else {
+            session.core.tickets.0.clone()
+        };
+        self.put_entry(
+            host,
+            session.short.access_psk.clone(),
+            tickets,
+            Some(session.certificate_region),
+            clock.monotonic_ms(),
+            clock.unix_time_ms().ok(),
+        );
+    }
+
+    /// Remember the ticket a long-link handshake to `host` just issued.
+    pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
+        self.put_entry(
+            host,
+            session.access_psk.clone(),
+            vec![session.ticket.clone()],
+            None,
+            clock.monotonic_ms(),
+            clock.unix_time_ms().ok(),
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn put_tickets_for_test(
+        &self,
+        host: &str,
+        access_psk: Vec<u8>,
+        tickets: Vec<Ticket>,
+        certificate_region: Option<u32>,
+        clock: &dyn Clock,
+    ) {
+        self.put_entry(
+            host,
+            access_psk,
+            tickets,
+            certificate_region,
+            clock.monotonic_ms(),
+            clock.unix_time_ms().ok(),
+        );
+    }
+
+    /// Remember a ticket whose wall-clock issue time is unknown.
+    #[cfg(test)]
+    pub(crate) fn put_at_ms(&self, host: &str, session: ShortSession, issued_ms: u64) {
+        self.put_entry(
+            host,
+            session.access_psk.clone(),
+            vec![session.ticket.clone()],
+            None,
+            issued_ms,
+            None,
+        );
+    }
+
+    fn put_entry(
+        &self,
+        host: &str,
+        access_psk: Vec<u8>,
+        tickets: Vec<Ticket>,
+        certificate_region: Option<u32>,
+        issued_ms: u64,
+        issued_unix_ms: Option<u64>,
+    ) {
+        if let Ok(mut entry) = self.entry.lock() {
+            *entry = Some(CachedShortLink {
+                host: host.to_string(),
+                access_psk,
+                tickets: ZeroizingTickets(tickets),
+                next_ticket: 0,
+                certificate_region,
+                issued_ms,
+                issued_unix_ms,
+            });
+        }
+    }
+
+    /// Forget the cached ticket so the next request performs a handshake.
+    pub(crate) fn invalidate(&self) {
+        if let Ok(mut entry) = self.entry.lock() {
+            *entry = None;
+        }
+    }
+
+    /// Forget the cached ticket only when it belongs to `host`.
+    pub(crate) fn invalidate_host(&self, host: &str) {
+        if let Ok(mut entry) = self.entry.lock() {
+            if entry.as_ref().is_some_and(|cached| cached.host == host) {
+                *entry = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FixedClock(u64, u64);
+    impl Clock for FixedClock {
+        fn monotonic_ms(&self) -> u64 {
+            self.0
+        }
+        fn unix_time_ms(&self) -> Result<u64> {
+            Ok(self.1)
+        }
+    }
+
+    fn ticket(tag: u8, lifetime: u32) -> Ticket {
+        Ticket {
+            kind: 1,
+            lifetime,
+            reserved: 0,
+            nonce: vec![tag; 12],
+            opaque: vec![tag; 16],
+        }
+    }
+
+    #[test]
+    fn short_link_cache_rotates_all_issued_tickets_and_skips_expired() {
+        let cache = ShortLinkCache::default();
+        let clock = FixedClock(1_000, 1_700_000_000_000);
+        cache.put_tickets_for_test(
+            "long.weixin.qq.com",
+            vec![0x42; 32],
+            vec![
+                ticket(1, 300),
+                ticket(2, 3600),
+                ticket(3, 3600),
+                ticket(4, 3600),
+            ],
+            Some(2),
+            &clock,
+        );
+        let tags: Vec<u8> = (0..6)
+            .map(|_| {
+                let (session, region) = cache
+                    .get_with_region("long.weixin.qq.com", &clock)
+                    .unwrap();
+                assert_eq!(region, 2);
+                session.ticket.opaque[0]
+            })
+            .collect();
+        assert_eq!(tags, vec![1, 2, 3, 4, 1, 2]);
+
+        // After 250s, ticket 1 (300s lifetime minus 60s margin = 240s) is expired,
+        // while tickets 2..=4 remain reusable in rotation order.
+        let later = FixedClock(251_000, 1_700_000_250_000);
+        let tags_later: Vec<u8> = (0..4)
+            .map(|_| {
+                cache
+                    .get_at_ms("long.weixin.qq.com", later.monotonic_ms())
+                    .unwrap()
+                    .ticket
+                    .opaque[0]
+            })
+            .collect();
+        assert_eq!(tags_later, vec![3, 4, 2, 3]);
+
+        // `invalidate_host` ignores non-matching hosts and clears matching hosts.
+        cache.invalidate_host("other.weixin.qq.com");
+        assert!(cache.get_at_ms("long.weixin.qq.com", later.monotonic_ms()).is_some());
+        cache.invalidate_host("long.weixin.qq.com");
+        assert!(cache.get_at_ms("long.weixin.qq.com", later.monotonic_ms()).is_none());
+    }
+}

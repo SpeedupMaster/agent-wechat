@@ -163,7 +163,11 @@ async fn fetch_sticker_source_async(
         .send(HttpRequest {
             method: HttpMethod::Get,
             url,
-            headers: vec![("Accept-Encoding".into(), "identity".into())],
+            headers: vec![
+                ("Accept".into(), "*/*".into()),
+                ("Accept-Encoding".into(), "identity".into()),
+                ("User-Agent".into(), "MicroMessenger Client".into()),
+            ],
             body: Vec::new(),
             timeout: Duration::from_secs(20),
             max_response_bytes: 16 * 1024 * 1024,
@@ -281,9 +285,17 @@ mod tests {
         impl HttpTransport for StaticHttp {
             fn send<'a>(
                 &'a self,
-                _req: HttpRequest,
+                req: HttpRequest,
             ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
             {
+                assert!(req
+                    .headers
+                    .iter()
+                    .any(|(k, v)| k == "User-Agent" && v == "MicroMessenger Client"));
+                assert!(req
+                    .headers
+                    .iter()
+                    .any(|(k, v)| k == "Accept" && v == "*/*"));
                 let resp = self.0.clone();
                 Box::pin(async move { Ok(resp) })
             }

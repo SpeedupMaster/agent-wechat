@@ -184,11 +184,19 @@ impl Core {
                 receipt
             })
         } else if let Some(quote) = &payload.quote {
+            let client_id = if native.kind() == crate::upstream::UpstreamKind::Simulator {
+                payload.client_id.to_string()
+            } else {
+                format!(
+                    "{}_{}_{}",
+                    payload.thread_id, payload.created_at, payload.client_id
+                )
+            };
             native
                 .send_quote(
                     state,
                     &payload.thread_id,
-                    &payload.client_id.to_string(),
+                    &client_id,
                     payload.created_at,
                     &quote.xml,
                     payload.mentions.as_ref().map(|m| m.source.as_str()),
@@ -221,12 +229,16 @@ impl Core {
                 .and_then(|reply| self.keep_pat_reply(account, id, &reply))
         } else if let Some(share) = &payload.share {
             let xml = share.xml(&state.own_username)?;
+            let client_id = format!(
+                "{}_{}_{}",
+                payload.thread_id, payload.created_at, payload.client_id
+            );
             share
                 .submit(
                     native,
                     state,
                     &payload.thread_id,
-                    &payload.client_id.to_string(),
+                    &client_id,
                     payload.created_at,
                     xml,
                 )

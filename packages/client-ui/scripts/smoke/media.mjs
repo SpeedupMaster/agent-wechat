@@ -39,12 +39,12 @@ export async function mediaJourney({ client, control, wait, state, account }) {
     autoDownloadMaxBytes: 50 * 1024 * 1024,
   });
   const contents = new Map();
-  for (const [kind, type, variant] of [
-    ["image", 3, "standard"],
-    ["file", 49, "original"],
-    ["video", 43, "normal"],
-    ["voice", 34, "normal"],
-    ["sticker", 47, "original"],
+  for (const [kind, type, variant, autoDownload] of [
+    ["image", 3, "standard", true],
+    ["file", 49, "original", false],
+    ["video", 43, "normal", false],
+    ["voice", 34, "normal", true],
+    ["sticker", 47, "original", true],
   ]) {
     const before = new Set((await client.messages(account, "sim_mei", { limit: 200 })).items.map((message) => message.id));
     const receiptCursor = (await client.threads(account, { limit: 1 })).asOfEventCursor;
@@ -53,7 +53,7 @@ export async function mediaJourney({ client, control, wait, state, account }) {
       (await client.messages(account, "sim_mei", { limit: 200 })).items.find((message) => message.type === type && !before.has(message.id)),
     );
     let automatic;
-    {
+    if (autoDownload) {
       assert.ok(receiptCursor);
       // No UI, media discovery, or transfer request starts this download.
       automatic = await wait(`daemon downloads received ${kind}`, async () => {
@@ -65,6 +65,24 @@ export async function mediaJourney({ client, control, wait, state, account }) {
       });
       if (kind === "voice") assert.ok(automatic.jobId);
       // Other variants may reuse verified bytes already in the official cache.
+    } else {
+      const listed =
+        kind === "video"
+          ? await wait(`automatic ${kind} thumbnail`, async () => {
+              const items = (await client.mediaAssets(account, message.id)).items;
+              return items.some((a) => a.variant === "thumbnail" && a.state === "available") && items;
+            })
+          : (await client.mediaAssets(account, message.id)).items;
+      const target = listed.find((a) => a.variant === variant);
+      assert.ok(target, `missing ${kind} ${variant} asset`);
+      assert.equal(target.autoDownloadAllowed, false);
+      const job = await client.transferMedia(account, {
+        messageId: message.id,
+        assetId: target.id,
+        quality: variant,
+      });
+      await wait(`on-demand ${kind} transfer`, async () => (await client.job(account, job.id)).state === "available");
+      automatic = { jobId: job.id };
     }
     const assets = await client.mediaAssets(account, message.id);
     const asset = assets.items.find((asset) => asset.variant === variant) ?? assets.items[0];

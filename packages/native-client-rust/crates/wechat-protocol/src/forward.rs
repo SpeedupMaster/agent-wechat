@@ -221,7 +221,8 @@ pub fn app_msg_send_request_with_source(
         Some(value) if !value.is_empty() => Some(hex32(value)?),
         _ => None,
     };
-    let mut app_fields = vec![
+    let effective_source = msg_source.unwrap_or(crate::wire::DEFAULT_MSG_SOURCE);
+    let app_fields = vec![
         p::bytes(1, state.own_username.as_bytes()),
         p::bytes(2, &[]),
         p::uint(3, 0),
@@ -231,11 +232,11 @@ pub fn app_msg_send_request_with_source(
         p::uint(7, u64::from(params.created_at)),
         p::bytes(8, params.client_id.as_bytes()),
         p::int32(10, 1),
+        p::bytes(12, effective_source.as_bytes()),
+        p::bytes(13, &[]),
+        p::bytes(14, &[]),
+        p::bytes(15, &[]),
     ];
-    if let Some(source) = msg_source {
-        app_fields.push(p::bytes(12, source.as_bytes()));
-    }
-    app_fields.extend([p::bytes(13, &[]), p::bytes(14, &[]), p::bytes(15, &[])]);
     let app = p::message(&app_fields)?;
     let mut fields = vec![
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
 import { NATIVE_CATCH_UP_LIMIT, NATIVE_CATCH_UP_WINDOW_MS, NativeConsumerState } from "./native-consumer-state.ts";
+import { resolveNativePacing, waitInterTurnDelay } from "./native-pacing.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
 import { initializeWeChatPairGuard, trackWeChatIdentity } from "./account-loop.ts";
 import { resolveWeChatAccount, type WeChatMonitorOptions, type WeChatNativeConfig } from "./types.ts";
@@ -28,6 +29,7 @@ function createAccountProcessor(
 ) {
   const core = getWeChatRuntime();
   const readFailures = new Map<string, number>();
+  let lastTurnCompletedAt: number | null = null;
   function currentAccount(cfg: ReturnType<typeof core.config.current>) {
     const account = resolveWeChatAccount(cfg, opts.account.accountId);
     if (!account?.enabled || !account.native || !isDeepStrictEqual(account.native, native))
@@ -49,6 +51,7 @@ function createAccountProcessor(
     if (opts.abortSignal.aborted) return;
     if (beforeDispatch) trackWeChatIdentity(host.client, native.accountId, beforeDispatch.ownUsername);
     for (const item of state.items().filter((value) => value.state === "received")) {
+      if (opts.abortSignal.aborted) return;
       // A recall, a replacement or the catch-up limit may have settled it since this pass began.
       if (state.get(item.id)?.revision !== item.revision || state.get(item.id)?.state !== "received") continue;
       // Queued work holds only the message's identity; read the message as it is now.
@@ -84,6 +87,16 @@ function createAccountProcessor(
         if (state.finish(item.id, item.revision)) state.skipped.old++;
         continue;
       }
+      if (lastTurnCompletedAt !== null) {
+        try {
+          await waitInterTurnDelay(lastTurnCompletedAt, opts.pacing, opts.abortSignal);
+        } catch (error) {
+          if (opts.abortSignal.aborted) return;
+          throw error;
+        }
+        if (opts.abortSignal.aborted) return;
+        if (state.get(item.id)?.revision !== item.revision || state.get(item.id)?.state !== "received") continue;
+      }
       const outcome = await dispatchNativeMessage({
         client: host.client,
         state,
@@ -93,9 +106,13 @@ function createAccountProcessor(
         core,
         revision: item.revision,
         signal: opts.abortSignal,
+        pacing: opts.pacing,
         checkAccount,
         onDelivered: () => opts.setStatus({ accountId: account.accountId, lastOutboundAt: Date.now() }),
       });
+      if (outcome === "completed" || outcome === "needs_review") {
+        lastTurnCompletedAt = (resolveNativePacing(opts.pacing).now ?? Date.now)();
+      }
       // Never retried: resending could reply twice. Logged once, not kept as a status warning.
       if (outcome === "needs_review") warn(`WeChat message ${item.id} was not retried: its model dispatch or reply could not be confirmed`);
     }
@@ -205,6 +222,7 @@ export async function startNativeMonitor(opts: WeChatMonitorOptions): Promise<vo
         await synchronizeNativeEvents(host.client, native.accountId, state, {
           answerable,
           includeQueued: startup,
+          enforceQueueCap: !startup,
           onResume: (from, to) =>
             warn(`WeChat event position ${from === "0" ? "was new" : `${from} had expired`}; resumed at ${to}, the start of the last 24 hours`),
         });

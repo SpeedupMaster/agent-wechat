@@ -22,6 +22,22 @@ const MAX_RETRY_SECS: i64 = 6 * 60 * 60;
 /// connected), how long until the worker looks again.
 const RECHECK_SECS: i64 = 60;
 const SCHEDULE_KEY: &str = "session-renewal";
+/// Maximum jitter applied to scheduled renewal intervals and retry waits, in
+/// basis points (±12.5%).
+const JITTER_BPS: i32 = 1250;
+
+fn random_jitter_bps() -> i32 {
+    let bytes = uuid::Uuid::new_v4();
+    let raw = u64::from_le_bytes(bytes.as_bytes()[..8].try_into().expect("uuid bytes"));
+    let span = i64::from(JITTER_BPS);
+    ((raw % (2 * span as u64 + 1)) as i64 - span) as i32
+}
+
+fn apply_jitter_bps(seconds: i64, bps: i32, min_seconds: i64) -> i64 {
+    let clamped = bps.clamp(-JITTER_BPS, JITTER_BPS);
+    let delta = seconds.saturating_mul(i64::from(clamped)) / 10_000;
+    seconds.saturating_add(delta).max(min_seconds)
+}
 
 /// The `session-renewal` sidecar record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,20 +52,33 @@ struct Schedule {
     /// When to try again after the last of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retry_at: Option<i64>,
+    /// Optional per-cycle jitter offset in basis points (`-1250..=1250`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jitter_bps: Option<i32>,
 }
 
 impl Schedule {
+    #[cfg(test)]
     fn issued(at: i64) -> Self {
+        Self::issued_with_jitter(at, None)
+    }
+
+    fn issued_with_jitter(at: i64, jitter_bps: Option<i32>) -> Self {
         Self {
             issued_at: at,
             failures: 0,
             retry_at: None,
+            jitter_bps,
         }
     }
 
     fn due_at(&self, interval: i64) -> i64 {
-        self.retry_at
-            .unwrap_or_else(|| self.issued_at.saturating_add(interval))
+        self.retry_at.unwrap_or_else(|| {
+            let effective = self.jitter_bps.map_or(interval, |bps| {
+                apply_jitter_bps(interval, bps, MIN_INTERVAL.as_secs() as i64)
+            });
+            self.issued_at.saturating_add(effective)
+        })
     }
 }
 
@@ -89,6 +118,8 @@ pub(crate) enum ScheduleCheck {
 pub(crate) struct SessionRenewal {
     /// Seconds between scheduled renewals; 0 when turned off.
     interval_secs: AtomicU64,
+    /// Whether bounded ±12.5% jitter is enabled for native production sessions.
+    jitter: AtomicBool,
     /// Session requests under way per account, the push session excepted.
     requests: Arc<Mutex<BTreeMap<String, usize>>>,
 }
@@ -97,8 +128,17 @@ impl SessionRenewal {
     pub(crate) fn new() -> Self {
         Self {
             interval_secs: AtomicU64::new(DEFAULT_INTERVAL.as_secs()),
+            jitter: AtomicBool::new(false),
             requests: Arc::default(),
         }
+    }
+
+    pub(crate) fn set_jitter(&self, enabled: bool) {
+        self.jitter.store(enabled, Ordering::Release);
+    }
+
+    fn jitter_enabled(&self) -> bool {
+        self.jitter.load(Ordering::Acquire)
     }
 
     /// Note a session request starting. The caller holds the account lock,
@@ -212,9 +252,26 @@ impl Core {
             .put_runtime(account, SCHEDULE_KEY, &serde_json::to_vec(schedule)?)
     }
 
+    fn record_session_issued(&self, account: &str) -> Result<Schedule> {
+        let jitter_bps = self.session_renewal.jitter_enabled().then(random_jitter_bps);
+        let schedule = Schedule::issued_with_jitter(self.now_unix(), jitter_bps);
+        self.save_renewal_schedule(account, &schedule)?;
+        Ok(schedule)
+    }
+
+    fn jittered_retry_delay(&self, failures: u32) -> i64 {
+        let base = retry_delay(failures);
+        if self.session_renewal.jitter_enabled() {
+            apply_jitter_bps(base, random_jitter_bps(), RECHECK_SECS)
+        } else {
+            base
+        }
+    }
+
     /// Start the renewal schedule over from a session WeChat just issued.
     pub(crate) fn note_session_issued(&self, account: &str) -> Result<()> {
-        self.save_renewal_schedule(account, &Schedule::issued(self.now_unix()))
+        self.record_session_issued(account)?;
+        Ok(())
     }
 
     /// One worker pass's part: look at the schedule if the worker's copy says
@@ -257,7 +314,7 @@ impl Core {
             Err(error) => {
                 // Back off as after a renewal that didn't go through, so an
                 // error that persists is neither retried nor logged often.
-                let at = now.saturating_add(retry_delay(worker.errors));
+                let at = now.saturating_add(self.jittered_retry_delay(worker.errors));
                 eprintln!(
                     "[wechat-session] scheduled renewal check failed: {error:#}; checking again \
                      in {} minutes",
@@ -300,9 +357,9 @@ impl Core {
         };
         let Some(schedule) = self.renewal_schedule(account)? else {
             // A session issued before scheduled renewal: count from now.
-            self.note_session_issued(account)?;
+            let issued = self.record_session_issued(account)?;
             return Ok(ScheduleCheck::Wait {
-                at: now.saturating_add(interval),
+                at: issued.due_at(interval),
             });
         };
         let due = schedule.due_at(interval);
@@ -332,9 +389,11 @@ impl Core {
         };
         let renewal = self.renew_session_once(account, &fence, None).await;
         if renewal.outcome == RenewalOutcome::Accepted {
-            return Ok(ScheduleCheck::Renewed {
-                at: self.now_unix().saturating_add(interval),
-            });
+            let at = self.renewal_schedule(account)?.map_or_else(
+                || self.now_unix().saturating_add(interval),
+                |s| s.due_at(interval),
+            );
+            return Ok(ScheduleCheck::Renewed { at });
         }
         // A disconnect, a logout or a login during the round trip replaced
         // this session, and the schedule with it.
@@ -352,7 +411,7 @@ impl Core {
         } else {
             schedule.failures.saturating_add(1)
         };
-        let at = now.saturating_add(retry_delay(failures.max(1)));
+        let at = now.saturating_add(self.jittered_retry_delay(failures.max(1)));
         let retry = Schedule {
             failures,
             retry_at: Some(at),

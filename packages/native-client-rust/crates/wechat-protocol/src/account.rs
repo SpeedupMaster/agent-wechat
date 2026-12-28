@@ -170,16 +170,13 @@ impl PendingLogout {
         } = self;
         run_detached_exchange(&transport.clone(), move |cancellation| async move {
             let request = super::logout::request(&state)?;
-            let session = crate::mmtls::AsyncSession::connect(
+            let short = NativeClient::async_short_session(
+                &options,
+                &transport,
+                &exchange.account.short_link,
                 &state.long_host,
-                options.timeout,
-                options.receive_budget,
-                &*transport.streams,
-                transport.clock.clone(),
             )
             .await?;
-            let short = session.short.clone();
-            let _ = session.close().await;
             let packet = crate::business::AuthenticatedPacket::prepare(
                 &state,
                 super::logout::CGI,
@@ -195,7 +192,10 @@ impl PendingLogout {
                 &*transport.http,
                 &*transport.clock,
             )
-            .await?;
+            .await
+            .inspect_err(|_| {
+                exchange.account.short_link.invalidate();
+            })?;
             let (plain, _cookie) = packet.decode_verified_transport_reply(&reply)?;
             super::logout::response(&plain)
         })
@@ -801,9 +801,11 @@ impl NativeClient {
             transport.clock.clone(),
         )
         .await?;
-        let short = session.short.clone();
+        short_link.put_session(host, &session, &*transport.clock);
+        let short = short_link
+            .get_at_ms(host, transport.clock.monotonic_ms())
+            .unwrap_or_else(|| session.short.clone());
         let _ = session.close().await;
-        short_link.put_issued(host, short.clone(), &*transport.clock);
         Ok(short)
     }
 

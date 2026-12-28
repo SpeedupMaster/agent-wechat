@@ -93,7 +93,7 @@ pub fn prepare_transfer(
         command: operation.command_id(),
         integers,
         strings,
-        payload: lz4_literal(&cloud)?,
+        payload: lz4_compress_block(&cloud)?,
     }
     .encode()?;
     p::message(&[
@@ -314,6 +314,93 @@ fn signed(fields: &[Field], number: u32, default: Option<i32>) -> Result<i32> {
     }
 }
 
+const LZ4_MIN_MATCH: usize = 4;
+const LZ4_LAST_LITERALS: usize = 5;
+const LZ4_MFLIMIT: usize = 12;
+const LZ4_MAX_DISTANCE: usize = 65_535;
+const LZ4_HASH_LOG: usize = 12;
+const LZ4_HASH_SIZE: usize = 1 << LZ4_HASH_LOG;
+
+fn lz4_hash4(raw: &[u8], pos: usize) -> usize {
+    let value = u32::from_le_bytes([raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]]);
+    ((value.wrapping_mul(2_654_435_761)) >> (32 - LZ4_HASH_LOG)) as usize
+}
+
+fn push_lz4_extra_length(out: &mut Vec<u8>, mut remaining: usize) {
+    while remaining >= 255 {
+        out.push(255);
+        remaining -= 255;
+    }
+    out.push(remaining as u8);
+}
+
+/// Raw LZ4 block compressor using a 4-byte hash table lookback.
+/// Produces standard raw LZ4 block syntax compatible with [`lz4_decode`] and liblz4.
+fn lz4_compress_block(raw: &[u8]) -> Result<Vec<u8>> {
+    ensure!(raw.len() <= MAX_BODY, "App compression input too large");
+    if raw.len() <= LZ4_MFLIMIT {
+        return lz4_literal(raw);
+    }
+
+    let match_limit = raw.len() - LZ4_LAST_LITERALS;
+    let mflimit = raw.len() - LZ4_MFLIMIT;
+    let mut table = vec![u32::MAX; LZ4_HASH_SIZE];
+    let mut out = Vec::with_capacity(raw.len() + raw.len() / 255 + 16);
+    let mut anchor = 0usize;
+
+    table[lz4_hash4(raw, 0)] = 0;
+    let mut pos = 1usize;
+
+    while pos <= mflimit {
+        let hash = lz4_hash4(raw, pos);
+        let prev = table[hash];
+        table[hash] = pos as u32;
+
+        if prev == u32::MAX {
+            pos += 1;
+            continue;
+        }
+        let candidate = prev as usize;
+        let distance = pos - candidate;
+        if distance > LZ4_MAX_DISTANCE || raw[candidate..candidate + 4] != raw[pos..pos + 4] {
+            pos += 1;
+            continue;
+        }
+
+        let mut match_len = LZ4_MIN_MATCH;
+        while pos + match_len < match_limit && raw[candidate + match_len] == raw[pos + match_len] {
+            match_len += 1;
+        }
+
+        let literal_len = pos - anchor;
+        let match_code = match_len - LZ4_MIN_MATCH;
+        let token = ((literal_len.min(15) as u8) << 4) | (match_code.min(15) as u8);
+        out.push(token);
+        if literal_len >= 15 {
+            push_lz4_extra_length(&mut out, literal_len - 15);
+        }
+        out.extend_from_slice(&raw[anchor..pos]);
+        out.extend_from_slice(&(distance as u16).to_le_bytes());
+        if match_code >= 15 {
+            push_lz4_extra_length(&mut out, match_code - 15);
+        }
+
+        pos += match_len;
+        anchor = pos;
+        if pos <= mflimit {
+            table[lz4_hash4(raw, pos - 2)] = (pos - 2) as u32;
+        }
+    }
+
+    let last_literals = raw.len() - anchor;
+    out.push((last_literals.min(15) as u8) << 4);
+    if last_literals >= 15 {
+        push_lz4_extra_length(&mut out, last_literals - 15);
+    }
+    out.extend_from_slice(&raw[anchor..]);
+    Ok(out)
+}
+
 /// Raw LZ4 literal block. This is legal block syntax, not a framed LZ4 file.
 pub fn lz4_literal(raw: &[u8]) -> Result<Vec<u8>> {
     ensure!(raw.len() <= MAX_BODY, "App compression input too large");
@@ -402,6 +489,68 @@ mod tests {
         }
         assert!(lz4_decode(&[0x10, b'a', 0, 0], 20).is_err());
         assert!(lz4_decode(&[0xf0, 255], 16).is_err());
+    }
+    #[test]
+    fn lz4_compress_block_compresses_repetitive_protobufs_and_roundtrips() {
+        for n in [0, 1, 5, 12, 13, 14, 15, 16, 64, 270, 4096] {
+            let v = vec![42u8; n];
+            let compressed = lz4_compress_block(&v).unwrap();
+            assert_eq!(lz4_decode(&compressed, n).unwrap(), v);
+            if n >= 64 {
+                assert!(compressed.len() < n / 2);
+            }
+        }
+
+        // Repetitive protobuf-like payload resembling CGI 11421 call control messages.
+        let mut proto_like = Vec::new();
+        for idx in 0..24u32 {
+            let member = p::message(&[
+                p::bytes(1, b"wechat-room-member-identity"),
+                p::uint(2, u64::from(idx)),
+                p::uint(3, 1),
+                p::bytes(4, b"voip-2p-capability-block"),
+            ])
+            .unwrap();
+            proto_like.extend(p::bytes(2, &member));
+        }
+        let compressed = lz4_compress_block(&proto_like).unwrap();
+        let literal = lz4_literal(&proto_like).unwrap();
+        assert!(
+            compressed.len() * 2 < literal.len(),
+            "expected >50% compression on repetitive protobuf, got {} vs {}",
+            compressed.len(),
+            literal.len()
+        );
+        assert_eq!(
+            lz4_decode(&compressed, proto_like.len()).unwrap(),
+            proto_like
+        );
+
+        // High-entropy incompressible payload roundtrips identically.
+        let mut x = 0x1234_5678u32;
+        let random_like: Vec<u8> = (0..1024)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x & 0xff) as u8
+            })
+            .collect();
+        let compressed_rand = lz4_compress_block(&random_like).unwrap();
+        assert_eq!(
+            lz4_decode(&compressed_rand, random_like.len()).unwrap(),
+            random_like
+        );
+
+        // Match candidate beyond 65,535-byte LZ4 lookback window does not emit an invalid offset.
+        let mut far = vec![0u8; 70_000];
+        for (i, b) in far.iter_mut().enumerate() {
+            *b = ((i.wrapping_mul(31).wrapping_add(i >> 8)) & 0xff) as u8;
+        }
+        far[0..16].copy_from_slice(b"UNIQUE_MARKER_01");
+        far[66_000..66_016].copy_from_slice(b"UNIQUE_MARKER_01");
+        let compressed_far = lz4_compress_block(&far).unwrap();
+        assert_eq!(lz4_decode(&compressed_far, far.len()).unwrap(), far);
     }
     #[test]
     fn task_frame_full_width_and_corruption() {

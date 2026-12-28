@@ -369,15 +369,13 @@ impl Live96 {
             ),
         };
         if matches!(scope, TransmitScope::LegacyRelayAudio { .. }) {
-            self.first_tx_audio = self.legacy_start(b"agent-wechat/live96/audio-start/v1")?;
+            self.first_tx_audio = self.legacy_start(b"live96/audio-start/v1")?;
             self.next_audio = u32::from(self.first_tx_audio);
-            self.first_tx_video = self.legacy_start(b"agent-wechat/live96/video-start/v1")?;
+            self.first_tx_video = self.legacy_start(b"live96/video-start/v1")?;
             self.next_video = u32::from(self.first_tx_video);
-            self.first_tx_control =
-                self.legacy_reserved_start(b"agent-wechat/live96/control-start/v1")?;
+            self.first_tx_control = self.legacy_reserved_start(b"live96/control-start/v1")?;
             self.next_control = u32::from(self.first_tx_control);
-            self.first_tx_rudp =
-                self.legacy_reserved_start(b"agent-wechat/live96/rudp-start/v1")?;
+            self.first_tx_rudp = self.legacy_reserved_start(b"live96/rudp-start/v1")?;
             self.next_rudp = u32::from(self.first_tx_rudp);
             self.legacy_receive_nonce_reuse = true;
         }

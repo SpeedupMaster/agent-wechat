@@ -237,7 +237,10 @@ impl Core {
         own: &str,
     ) -> Result<BTreeMap<String, String>> {
         request.validate()?;
-        ensure!(room.ends_with("@chatroom"), codes::MENTIONS_REQUIRE_GROUP);
+        ensure!(
+            room.ends_with("@chatroom") || room.ends_with("@im.chatroom"),
+            codes::MENTIONS_REQUIRE_GROUP
+        );
         if request.all {
             self.require_mention_all(account, room, own)?;
         }

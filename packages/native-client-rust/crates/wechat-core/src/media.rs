@@ -2586,7 +2586,7 @@ impl Core {
         self.ensure_upload_material(account, id, &mut plan)?;
         let modern_file = plan.request.kind == MediaKind::File && file_uses_multiphase(source_len);
         let upload_route = modern_file.then_some(LargeCdnRoute::Upload);
-        let mut cdn = self
+        let cdn = self
             .account_upstream(account)?
             .media_transport_route(&mut state, upload_route)?;
         self.save_state(account, &state)?;
@@ -2626,25 +2626,9 @@ impl Core {
             }
             _ => bail!(codes::UNSUPPORTED_MEDIA_SEND),
         }
-        self.phase_media(account, id, "readback")?;
-        if modern_file {
-            let uploaded = plan
-                .uploaded_file
-                .as_ref()
-                .context(codes::MISSING_UPLOADED_FILE)?;
-            let download_route = (uploaded.descriptor.quality == MediaQuality::LargeFile)
-                .then_some(LargeCdnRoute::Download);
-            cdn = self
-                .account_upstream(account)?
-                .media_transport_route(&mut state, download_route)?;
-            self.save_state(account, &state)?;
-        }
-        let (mut verified, first_range_only) =
-            self.read_back_send_file(job, permit.as_deref_mut(), &plan, &*cdn, &mut state)?;
         drop(source_file);
-        verified
-            .extend(self.verify_uploaded_variants(account, id, permit, &plan, &*cdn, &mut state)?);
-        self.submit_verified_upload(account, id, &plan, state, verified, first_range_only)
+        let verified = send::uploaded_variant_sha256s(&plan);
+        self.submit_verified_upload(account, id, &plan, state, verified)
     }
     fn finish_media_send(
         &self,
@@ -3002,6 +2986,12 @@ fn probe_duration(
 const VIDEO_THUMBNAIL_OPTIONS: &[&str] = &[
     "-frames:v",
     "1",
+    "-map_metadata",
+    "-1",
+    "-fflags",
+    "+bitexact",
+    "-flags:v",
+    "+bitexact",
     "-vf",
     "scale=240:240:force_original_aspect_ratio=decrease",
     "-q:v",

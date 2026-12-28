@@ -255,6 +255,7 @@ pub struct CoreShared {
     pub(crate) account_lock_counts: Arc<crate::account_lock::AccountLockCounts>,
     pub(crate) loop_counts: Arc<crate::loop_counts::LoopCounts>,
     text_send_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
+    last_outbound_send: Mutex<BTreeMap<String, Instant>>,
     operation_gates: Mutex<OperationGates>,
     silent_notes: Mutex<voice_transcripts::SilentNotes>,
     pub(crate) media_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -493,12 +494,15 @@ impl Core {
         storage_key: Option<&std::path::Path>,
         upstream: Arc<dyn crate::upstream::Upstream>,
     ) -> Result<Arc<Self>> {
-        Self::with_upstream_and_clock(
+        let jitter = upstream.kind() == crate::upstream::UpstreamKind::Native;
+        let core = Self::with_upstream_and_clock(
             store,
             storage_key,
             upstream,
             Arc::new(|| chrono::Utc::now().timestamp()),
-        )
+        )?;
+        core.session_renewal.set_jitter(jitter);
+        Ok(core)
     }
     /// Same as [`Self::with_upstream`], using `clock` (Unix seconds) for
     /// temporary operational record lifetimes and sweeps.
@@ -543,7 +547,7 @@ impl Core {
                 renewed_sessions: Mutex::new(BTreeMap::new()),
                 clawbot_retries: Mutex::default(),
                 session_renewal: session_auth::SessionRenewal::new(),
-                computer_name: Mutex::new(Self::DEFAULT_COMPUTER_NAME.into()),
+                computer_name: Mutex::new(Self::default_computer_name()),
                 allow_unsafe_protocol: AtomicBool::new(false),
                 unsafe_push_hub: unsafe_pushes::UnsafePushHub::default(),
                 call_epochs: Mutex::new(BTreeMap::new()),
@@ -576,6 +580,7 @@ impl Core {
                 loop_counts: Default::default(),
                 media_gates: Mutex::new(BTreeMap::new()),
                 text_send_gates: Mutex::new(BTreeMap::new()),
+                last_outbound_send: Mutex::new(BTreeMap::new()),
                 operation_gates: Mutex::new(BTreeMap::new()),
                 silent_notes: Mutex::default(),
                 media_downloads: Mutex::new(BTreeMap::new()),
@@ -723,6 +728,7 @@ impl Core {
         if let Ok(mut logged) = self.logged_failures.lock() {
             logged.retain(|(failed, _), _| failed != account);
         }
+        self.clear_outbound_send_pacing(account);
         self.clear_ephemeral_account_caches(account);
         Ok(())
     }
@@ -875,6 +881,7 @@ impl Core {
         )?;
 
         self.accept_call_authorization(account, state)?;
+        let _ = self.store.clear_runtime(account, "history-caught-up");
         let _ = self.project_saved_login(account, state);
         let _ = self.note_session_issued(account);
         Ok(())
@@ -889,8 +896,7 @@ impl Core {
         self.persist_state(account, &state, false)?;
         let _ = self.note_session_issued(account);
         self.fence_call_authority(account);
-        self.clear_ephemeral_account_caches(account);
-        self.store.clear_runtime(account, "validated-generation")?;
+        self.reset_account_session_state(account)?;
         self.store
             .put_runtime(account, "desired", b"disconnected")?;
         self.store.append_event(
@@ -943,8 +949,7 @@ impl Core {
     pub fn disconnect(&self, account: &str) -> Result<()> {
         self.stop_native_account(account);
         self.fence_call_authority(account);
-        self.clear_ephemeral_account_caches(account);
-        self.store.clear_runtime(account, "validated-generation")?;
+        self.reset_account_session_state(account)?;
         if let Ok(map) = self.cancels.lock() {
             if let Some(cancel) = map.get(&format!("login-active:{account}")) {
                 cancel.store(true, Ordering::SeqCst);
@@ -1034,6 +1039,7 @@ impl Core {
     ) -> Result<Operation> {
         self.store.account(account)?;
         self.require_profile_identity(account)?;
+        self.ensure_official_profile_not_open(account)?;
         if request.force_qr {
             request.strategy = LoginStrategy::Qr;
         }
@@ -1781,6 +1787,7 @@ impl Core {
     #[expect(clippy::too_many_lines)]
     pub(crate) async fn perform_send(self: &Arc<Self>, account: &str, id: &str) -> Result<()> {
         let send_guard = self.text_send_gate(account)?.lock_owned().await;
+        self.pace_native_outbound_send(account).await;
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let account = account.to_string();
@@ -1985,6 +1992,7 @@ impl Core {
             if updated.state == "accepted" {
                 let _ = core.project_message_send_at(&account, &id, server_time);
             }
+            core.note_native_outbound_send(&account);
             Ok(())
         })
         .await
@@ -2294,6 +2302,7 @@ impl Core {
         if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
             crate::upstream::validate_profile_path(&self.store.root, mmkv_store)?;
         }
+        self.ensure_official_profile_not_open(account)?;
         self.bind_profile_identity(account, mmkv_store, format_key)?;
         let state = self.account_state(account)?;
         if own_username != state.own_username {
@@ -2448,20 +2457,7 @@ impl Core {
         self.resume_media_jobs()?;
         self.spawn_media_storage_maintenance()?;
         for account in self.store.accounts()? {
-            if !self
-                .workers
-                .lock()
-                .map_err(|_| anyhow::anyhow!("worker manager unavailable"))?
-                .insert(account.id.clone())
-            {
-                continue;
-            }
-            self.store.clear_runtime(&account.id, "history-caught-up")?;
-            self.store
-                .clear_runtime(&account.id, clawbot_sync::CAUGHT_UP)?;
-            self.start_push_worker(&account.id)?;
-            self.start_received_media_worker(&account.id);
-            self.spawn_account_worker(account.id);
+            self.start_account_workers(&account.id)?;
         }
         Ok(())
     }

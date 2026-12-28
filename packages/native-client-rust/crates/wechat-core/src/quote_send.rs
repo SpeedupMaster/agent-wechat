@@ -446,6 +446,29 @@ fn source_content(message: &Message) -> Result<String> {
     );
     Ok(raw_content.into())
 }
+/// Shared display name placed in `<refermsg><displayname>` on the wire:
+/// uses the contact's public nickname or username, never the sender's private remark.
+fn shared_contact_name(contact: &wechat_profile::Contact, fallback: &str) -> String {
+    contact
+        .nickname
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
+/// Shared display name for a group member in `<refermsg><displayname>`:
+/// prefers the room display name, then public nickname, then username, never private remark.
+fn shared_group_member_name(member: &wechat_profile::GroupMember) -> String {
+    member
+        .room_display_name
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| member.contact.nickname.as_deref().filter(|s| !s.is_empty()))
+        .unwrap_or(&member.username)
+        .to_owned()
+}
+
 /// The name of `chat`'s message table in its message shard.
 pub(crate) fn message_table(chat: &str) -> String {
     use md5::Digest;
@@ -554,12 +577,14 @@ impl Core {
             .as_deref()
             .context(codes::QUOTE_SENDER_UNAVAILABLE)?;
         ensure!(original.outgoing.is_some(), codes::QUOTE_SENDER_UNAVAILABLE);
+        let is_group = thread.ends_with("@chatroom") || thread.ends_with("@im.chatroom");
         let mut name = match reader.contact(sender) {
-            Ok(contact) => contact.label,
+            // Only shared names belong on the wire; never send private contact remarks.
+            Ok(contact) => shared_contact_name(&contact, sender),
             Err(wechat_profile::ProfileError::NotCached) => sender.into(),
             Err(error) => return Err(error.into()),
         };
-        if thread.ends_with("@chatroom") {
+        if is_group {
             let query = ListQuery {
                 limit: Some(100),
                 search: Some(sender.into()),
@@ -567,7 +592,7 @@ impl Core {
             };
             if let Ok(page) = reader.group_members(thread, &query) {
                 if let Some(member) = page.items.into_iter().find(|m| m.username == sender) {
-                    name = member.label;
+                    name = shared_group_member_name(&member);
                 }
             }
         }
@@ -584,7 +609,7 @@ impl Core {
             server_id: server_id.into(),
             from_user: if original.outgoing == Some(true) {
                 own.into()
-            } else if thread.ends_with("@chatroom") {
+            } else if is_group {
                 thread.into()
             } else {
                 sender.into()
@@ -1045,5 +1070,52 @@ mod tests {
 
         let ambiguous = resolve_partial_quote_text("aaa", "aa", None).unwrap_err();
         assert!(codes::QUOTE_PARTIAL_TEXT_AMBIGUOUS.is(&ambiguous));
+    }
+
+    #[test]
+    fn quote_display_name_never_leaks_private_contact_remark() {
+        let with_nickname = wechat_profile::Contact {
+            username: "wxid_alice".into(),
+            local_id: "1".into(),
+            label: "Private Remark".into(),
+            nickname: Some("Alice".into()),
+            remark: Some("Private Remark".into()),
+            alias: None,
+            local_type: None,
+            is_group: false,
+            raw_fields: Default::default(),
+        };
+        assert_eq!(shared_contact_name(&with_nickname, "wxid_alice"), "Alice");
+
+        let remark_only = wechat_profile::Contact {
+            nickname: None,
+            ..with_nickname.clone()
+        };
+        assert_eq!(
+            shared_contact_name(&remark_only, "wxid_alice"),
+            "wxid_alice"
+        );
+
+        let room_member = wechat_profile::GroupMember {
+            username: "wxid_alice".into(),
+            local_id: "1".into(),
+            label: "Private Remark".into(),
+            room_display_name: Some("Alice (Team)".into()),
+            contact: with_nickname.clone(),
+        };
+        assert_eq!(shared_group_member_name(&room_member), "Alice (Team)");
+
+        let no_room_name = wechat_profile::GroupMember {
+            room_display_name: None,
+            ..room_member.clone()
+        };
+        assert_eq!(shared_group_member_name(&no_room_name), "Alice");
+
+        let fallback_member = wechat_profile::GroupMember {
+            room_display_name: Some(String::new()),
+            contact: remark_only,
+            ..room_member
+        };
+        assert_eq!(shared_group_member_name(&fallback_member), "wxid_alice");
     }
 }

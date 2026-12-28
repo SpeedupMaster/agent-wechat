@@ -4,6 +4,7 @@ import type { TypingMode } from "@agent-wechat/shared";
 import { dispatchNativeMessage } from "./native-monitor.ts";
 import { fixture } from "./native-monitor.test-helpers.ts";
 import type { ensureNativeHost } from "./native-host.ts";
+import { DISABLED_NATIVE_PACING, VOICE_RECORDING_MIN_HOLD_MS, setDefaultNativePacing } from "./native-pacing.ts";
 import { sendWeChatMedia } from "./outbound-media.ts";
 import {
   clearWeChatHeartbeatTyping,
@@ -12,6 +13,7 @@ import {
   sendNativeTyping,
   sendWeChatHeartbeatTyping,
   sendWeChatHeartbeatTypingGuarded,
+  TYPING_REFRESH_INTERVAL_MS,
   type NativeTypingClient,
 } from "./native-typing.ts";
 
@@ -70,7 +72,7 @@ test("sendNativeTyping normalizes prefixes, filters unsupported peers and swallo
   assert.equal(await sendNativeTyping(failing, "acc1", "wxid_peer_01", true), false);
 });
 
-test("createNativeReplyTyping handles onReplyStart, recording upgrade, and idempotent cleanup", async () => {
+test("createNativeReplyTyping throttles refreshes, avoids instant recording flashes, suppresses stop after text, and cleans up idempotently", async () => {
   const calls: Array<{ active: boolean; mode?: string }> = [];
   const client = {
     setThreadTyping: async (_accountId: string, threadId: string, active: boolean, options?: { mode?: "typing" | "recording" }) => {
@@ -79,8 +81,14 @@ test("createNativeReplyTyping handles onReplyStart, recording upgrade, and idemp
     },
   };
 
-  const typing = createNativeReplyTyping({ client, accountId: "acc1", threadId: "wxid_peer_01" });
+  // 1. Consecutive onReplyStart calls within TYPING_REFRESH_INTERVAL_MS are throttled,
+  //    and pre-rendered audio attachment uploads stay on "typing" without flashing "recording".
+  let clock = 10_000;
+  const typing = createNativeReplyTyping({ client, accountId: "acc1", threadId: "wxid_peer_01", now: () => clock });
   await typing.onReplyStart();
+  clock += TYPING_REFRESH_INTERVAL_MS - 1;
+  await typing.onReplyStart();
+  clock += 1;
   await typing.onReplyStart();
   let beforeCount = 0;
   const guard = typing.wrapAttachmentBeforeSend(async () => {
@@ -88,7 +96,7 @@ test("createNativeReplyTyping handles onReplyStart, recording upgrade, and idemp
   }, true);
   await guard();
   await guard();
-  // onCleanup + stop() share one stop call matching the active recording mode.
+  // onCleanup + stop() share one stop call matching the active mode when no text was delivered.
   typing.onCleanup();
   await typing.stop();
   await typing.stop();
@@ -97,11 +105,54 @@ test("createNativeReplyTyping handles onReplyStart, recording upgrade, and idemp
   assert.deepEqual(calls, [
     { active: true, mode: "typing" },
     { active: true, mode: "typing" },
+    { active: false, mode: "typing" },
+  ]);
+
+  // 2. Explicit bounded recording hold emits "recording", waits the hold, and clears "recording".
+  calls.length = 0;
+  const sleeps: number[] = [];
+  const withRecordingHold = createNativeReplyTyping({
+    client,
+    accountId: "acc1",
+    threadId: "wxid_peer_01",
+    now: () => clock,
+    voiceRecordingHoldMs: VOICE_RECORDING_MIN_HOLD_MS + 500,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+  });
+  await withRecordingHold.onReplyStart();
+  await withRecordingHold.wrapAttachmentBeforeSend(async () => {}, true)();
+  await withRecordingHold.stop();
+  assert.deepEqual(sleeps, [VOICE_RECORDING_MIN_HOLD_MS + 500]);
+  assert.deepEqual(calls, [
+    { active: true, mode: "typing" },
     { active: true, mode: "recording" },
     { active: false, mode: "recording" },
   ]);
 
-  // Late stop while onReplyStart is still in flight waits and clears, and ignores subsequent starts.
+  // 3. Delivering text suppresses redundant StopTyping, but a later typing cycle still clears on stop.
+  calls.length = 0;
+  const textTurn = createNativeReplyTyping({ client, accountId: "acc1", threadId: "wxid_peer_01", now: () => clock });
+  await textTurn.onReplyStart();
+  textTurn.markTextDelivered();
+  textTurn.onCleanup();
+  await textTurn.stop();
+  assert.deepEqual(calls, [{ active: true, mode: "typing" }]);
+
+  calls.length = 0;
+  const multiBubbleAbort = createNativeReplyTyping({ client, accountId: "acc1", threadId: "wxid_peer_01", now: () => clock });
+  await multiBubbleAbort.onReplyStart();
+  multiBubbleAbort.markTextDelivered();
+  await multiBubbleAbort.onReplyStart();
+  await multiBubbleAbort.stop();
+  assert.deepEqual(calls, [
+    { active: true, mode: "typing" },
+    { active: true, mode: "typing" },
+    { active: false, mode: "typing" },
+  ]);
+
+  // 4. Late stop while onReplyStart is still in flight waits and clears, and ignores subsequent starts.
   const raceCalls: Array<{ active: boolean; mode?: string }> = [];
   let releaseStart: () => void = () => {};
   const slowClient = {
@@ -200,6 +251,28 @@ test("dispatchNativeMessage drives onReplyStart and clears typing on reply, NO_R
   };
   assert.equal(await dispatchNativeMessage(failingTyping), "completed");
   assert.deepEqual(deliveredTexts, ["hello back"]);
+
+  // 5. Delivering a text reply suppresses the redundant explicit StopTyping frame.
+  calls.length = 0;
+  const textReply = fixture(t);
+  attachTypingSpy(textReply.client);
+  textReply.client.sendText = async () => ({
+    id: "send_text_ok",
+    accountId: "a",
+    destination: "u",
+    state: "accepted",
+    clientId: "c2",
+    serverId: null,
+    errorCode: null,
+    createdAt: "2026-10-20T12:00:02Z",
+  });
+  textReply.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (args: DispatcherInvoke) => {
+    await args.dispatcherOptions.onReplyStart?.();
+    await args.dispatcherOptions.deliver({ text: "hello back" });
+    args.dispatcherOptions.onCleanup?.();
+  };
+  assert.equal(await dispatchNativeMessage(textReply), "completed");
+  assert.deepEqual(calls, [{ threadId: "u", active: true, mode: "typing" }]);
 });
 
 test("heartbeat typing helpers send, clear, skip groups, and enforce guarded cancellation/authorization", async () => {
@@ -278,9 +351,33 @@ test("heartbeat typing helpers send, clear, skip groups, and enforce guarded can
     /not authorized/,
   );
   assert.equal(calls.length, 0);
+
+  // Heartbeat typing throttles refreshes within TYPING_REFRESH_INTERVAL_MS and resets on clear.
+  calls.length = 0;
+  let clock = 50_000;
+  const throttle = new Map<string, number>();
+  const throttledDeps = { resolveHost, now: () => clock, throttle };
+  await sendWeChatHeartbeatTyping({ cfg: NATIVE_CFG, to: "wxid_peer_04" }, throttledDeps);
+  clock += TYPING_REFRESH_INTERVAL_MS - 1;
+  await sendWeChatHeartbeatTyping({ cfg: NATIVE_CFG, to: "wxid_peer_04" }, throttledDeps);
+  await sendWeChatHeartbeatTypingGuarded(
+    { cfg: NATIVE_CFG, to: "wxid_peer_04", signal: new AbortController().signal, assertPlatformSendAuthorized: () => {} },
+    throttledDeps,
+  );
+  clock += 1;
+  await sendWeChatHeartbeatTyping({ cfg: NATIVE_CFG, to: "wxid_peer_04" }, throttledDeps);
+  await clearWeChatHeartbeatTyping({ cfg: NATIVE_CFG, to: "wxid_peer_04" }, throttledDeps);
+  await sendWeChatHeartbeatTyping({ cfg: NATIVE_CFG, to: "wxid_peer_04" }, throttledDeps);
+  assert.deepEqual(calls, [
+    { accountId: "acc1", threadId: "wxid_peer_04", active: true },
+    { accountId: "acc1", threadId: "wxid_peer_04", active: true },
+    { accountId: "acc1", threadId: "wxid_peer_04", active: false },
+    { accountId: "acc1", threadId: "wxid_peer_04", active: true },
+  ]);
 });
 
 test("sendWeChatMedia emits typing before attachment upload and clears it even on upload failure", async (t) => {
+  t.after(setDefaultNativePacing(DISABLED_NATIVE_PACING));
   const typingBodies: Array<Record<string, unknown>> = [];
   const cfg = {
     channels: {

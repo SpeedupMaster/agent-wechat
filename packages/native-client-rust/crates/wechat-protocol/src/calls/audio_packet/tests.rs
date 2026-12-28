@@ -83,10 +83,10 @@ fn legacy_audio_start_depends_on_the_authenticated_member() {
             .unwrap();
     }
     // Independent HMAC-SHA256 vectors for the same room and two member IDs.
-    assert_eq!(local.first_tx_audio, 440);
-    assert_eq!(remote.first_tx_audio, 429);
-    assert_eq!(local.next_audio, 440);
-    assert_eq!(remote.next_audio, 429);
+    assert_eq!(local.first_tx_audio, 1916);
+    assert_eq!(remote.first_tx_audio, 3554);
+    assert_eq!(local.next_audio, 1916);
+    assert_eq!(remote.next_audio, 3554);
 }
 
 #[test]

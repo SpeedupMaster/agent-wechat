@@ -589,3 +589,28 @@ async fn scheduled_renewal_sends_configured_computer_name() {
     );
     assert_eq!(lab.fake.names.lock().unwrap().as_slice(), ["Scheduled Box"]);
 }
+
+#[tokio::test]
+async fn native_jitter_bounds_scheduled_renewal_and_retry_delays() {
+    let lab = lab(Reply::NewSession);
+    lab.core.session_renewal.set_jitter(true);
+    lab.core.note_session_issued("one").unwrap();
+    let schedule = lab.schedule();
+    let bps = schedule.jitter_bps.expect("jitter basis points recorded");
+    assert!((-JITTER_BPS..=JITTER_BPS).contains(&bps));
+    let due = schedule.due_at(DAY);
+    let min_due = LOGIN + DAY - DAY * i64::from(JITTER_BPS) / 10_000;
+    let max_due = LOGIN + DAY + DAY * i64::from(JITTER_BPS) / 10_000;
+    assert!((min_due..=max_due).contains(&due), "due={due}");
+
+    lab.reply(Reply::Code(-100));
+    lab.at(due);
+    let ScheduleCheck::Failed { at, .. } = lab.check().await else {
+        panic!("expected failed renewal");
+    };
+    let wait = at - due;
+    let base = retry_delay(1);
+    let min_wait = base - base * i64::from(JITTER_BPS) / 10_000;
+    let max_wait = base + base * i64::from(JITTER_BPS) / 10_000;
+    assert!((min_wait..=max_wait).contains(&wait), "wait={wait}");
+}

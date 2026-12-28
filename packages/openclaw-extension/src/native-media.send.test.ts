@@ -14,11 +14,13 @@ import {
 import {
   deliverNativeMediaPayload,
   NativeMediaJobInspectionError,
+  NativeMediaPayloadInspectionError,
   waitNativeMediaJob,
   waitNativeMediaSendReceipts,
   type NativeMediaSendOptions,
   type OutboundMediaAccess,
 } from "./native-media-send.ts";
+import { INTER_BUBBLE_MAX_MS, INTER_BUBBLE_MIN_MS } from "./native-pacing.ts";
 import type { ResolvedWeChatAccount } from "./types.ts";
 import { account, bytes, hash } from "./native-media.test-helpers.ts";
 
@@ -795,4 +797,86 @@ test("deliverNativeMediaPayload attaches quote for image, video and voice and re
   }
   assert.equal(uploads, 3);
   assert.equal(dispatched, 0);
+});
+
+test("deliverNativeMediaPayload paces consecutive attachments and trailing caption bubbles and notifies onTextDelivered", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "native-media-pacing-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const first = join(directory, "one.png");
+  const second = join(directory, "two.png");
+  await writeFile(first, bytes);
+  await writeFile(second, bytes);
+
+  const timeline: string[] = [];
+  const sleeps: number[] = [];
+  let uploadSeq = 0;
+  const client = {
+    upload: async () => ({ id: `upload_${++uploadSeq}` }),
+    sendMedia: async (_account: string, input: MediaSendRequest) => {
+      timeline.push(`media:${input.sourceId}`);
+      return sendJob({ sourceId: input.sourceId, result: { messageIds: ["stored"] } });
+    },
+    sendText: async (_account: string, _threadId: string, text: string) => {
+      timeline.push(`text:${text}`);
+      return { id: "send_txt", accountId: "a", destination: "filehelper", state: "accepted" };
+    },
+    message: async () => ({ id: "stored", accountId: "a", threadId: "filehelper", direction: "outgoing", serverId: "18446744073709551614" }),
+  } as unknown as NativeWeChatClient;
+
+  let textDeliveredCount = 0;
+  await deliverNativeMediaPayload({
+    client,
+    account,
+    threadId: "filehelper",
+    text: "Both photos",
+    mediaUrls: [first, second],
+    mediaKey: (index) => `media-key-${index}`,
+    textKey: () => "caption-key",
+    onTextDelivered: () => {
+      textDeliveredCount += 1;
+      timeline.push("onTextDelivered");
+    },
+    pacing: {
+      random: () => 0.5,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        timeline.push(`sleep:${ms}`);
+      },
+    },
+  });
+
+  assert.equal(textDeliveredCount, 1);
+  assert.equal(sleeps.length, 2);
+  for (const ms of sleeps) {
+    assert.ok(ms >= INTER_BUBBLE_MIN_MS && ms <= INTER_BUBBLE_MAX_MS, `unexpected inter-bubble delay ${ms}`);
+  }
+  assert.deepEqual(timeline, ["media:upload_1", `sleep:${sleeps[0]}`, "media:upload_2", `sleep:${sleeps[1]}`, "text:Both photos", "onTextDelivered"]);
+
+  // Aborting during the inter-bubble delay preserves completed first-part receipts.
+  const controller = new AbortController();
+  await assert.rejects(
+    deliverNativeMediaPayload({
+      client,
+      account,
+      threadId: "filehelper",
+      text: "Should not send",
+      mediaUrls: [first, second],
+      mediaKey: (index) => `abort-key-${index}`,
+      textKey: () => "abort-caption",
+      signal: controller.signal,
+      pacing: {
+        random: () => 0,
+        sleep: async (_ms, signal) => {
+          controller.abort(new Error("cancelled mid-batch"));
+          signal?.throwIfAborted();
+        },
+      },
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof NativeMediaPayloadInspectionError);
+      assert.equal(error.deliveries.length, 1);
+      assert.equal(error.deliveries[0].messageId, "stored");
+      return true;
+    },
+  );
 });

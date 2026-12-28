@@ -160,12 +160,107 @@ impl CdnConfig {
         Ok(())
     }
 }
+/// Canonical C2C CDN header keys, emitted before unranked metadata keys and
+/// trailing binary payload fields.
+const CDN_HEADER_KEY_ORDER: &[&str] = &[
+    "ver",
+    "weixinnum",
+    "seq",
+    "clientversion",
+    "clientostype",
+    "authkey",
+    "nettype",
+    "acceptdupack",
+    "safeproto",
+    "province",
+    "city",
+    "isp",
+    "frontid",
+    "taskid",
+    "from",
+    "bizid",
+    "appid",
+    "filetype",
+    "optype",
+    "expectbizid",
+    "expectappid",
+    "expectfiletype",
+    "expectoptype",
+    "wxchattype",
+    "lastretcode",
+    "ipseq",
+    "retrycnt",
+    "waitsec",
+    "totalsize",
+    "rawtotalsize",
+    "rawfilesize",
+    "hasthumb",
+    "touser",
+    "compresstype",
+    "nocheckaeskey",
+    "enablehit",
+    "existancecheck",
+    "apptype",
+    "filekey",
+    "fileid",
+    "localname",
+    "offset",
+    "rangestart",
+    "rangeend",
+    "thumbfiletype",
+    "thumbtotalsize",
+    "rawthumbsize",
+    "rawthumbmd5",
+    "thumbcrc",
+    "encthumbcrc",
+    "midimgtotalsize",
+    "midimgrawsize",
+    "midimgmd5",
+    "midimgchecksum",
+    "imgwidth",
+    "imgheight",
+    "largesvideo",
+    "smallvideoflag",
+    "sourceflag",
+    "advideoflag",
+    "isstorevideo",
+    "videoformat",
+    "wxautostart",
+    "wxmsgflag",
+    "downpicformat",
+    "file_format",
+    "mid_format",
+    "filedatamd5",
+    "filemd5",
+    "rawfilemd5",
+    "blockmd5",
+    "upinfo",
+    "blocksum",
+    "alreadyupsize",
+    "alreadyupbit",
+];
+
+/// Binary payload keys emitted strictly after all header and metadata keys.
+const CDN_PAYLOAD_KEY_ORDER: &[&str] = &["thumbdata", "midimgdata", "filedata", "blockdata"];
+
+fn cdn_field_rank(key: &str) -> (u8, usize) {
+    if let Some(pos) = CDN_HEADER_KEY_ORDER.iter().position(|&k| k == key) {
+        return (0, pos);
+    }
+    if let Some(pos) = CDN_PAYLOAD_KEY_ORDER.iter().position(|&k| k == key) {
+        return (2, pos);
+    }
+    (1, 0)
+}
+
 pub fn pack_cdn(fields: &CdnFields) -> Result<Vec<u8>> {
     // A 512 MiB completion can contain 1025 ordered block etags. The byte
     // envelope remains independently bounded, including individual values.
     ensure!(fields.len() <= 2048, "Too many CDN fields");
+    let mut ordered: Vec<(&String, &Vec<u8>)> = fields.iter().collect();
+    ordered.sort_by_key(|(k, _)| cdn_field_rank(k));
     let mut out = vec![];
-    for (k, v) in fields {
+    for (k, v) in ordered {
         ensure!(
             !k.is_empty()
                 && k.len() <= 128
@@ -3745,6 +3840,55 @@ mod tests {
         }
         let duplicate = [one.clone(), one].concat();
         assert!(unpack_cdn(&duplicate).is_err());
+    }
+    #[test]
+    fn pack_cdn_orders_headers_first_and_binary_payloads_last() {
+        let fields = CdnFields::from([
+            ("blockdata".into(), vec![4]),
+            ("filedata".into(), vec![3]),
+            ("midimgdata".into(), vec![2]),
+            ("thumbdata".into(), vec![1]),
+            ("z_custom".into(), b"meta".to_vec()),
+            ("acceptdupack".into(), b"1".to_vec()),
+            ("nettype".into(), b"1".to_vec()),
+            ("authkey".into(), b"secret".to_vec()),
+            ("clientostype".into(), b"Linux".to_vec()),
+            ("clientversion".into(), b"123".to_vec()),
+            ("seq".into(), b"7".to_vec()),
+            ("weixinnum".into(), b"42".to_vec()),
+            ("ver".into(), b"1".to_vec()),
+            ("filekey".into(), b"fk".to_vec()),
+            ("filetype".into(), b"5".to_vec()),
+        ]);
+        let packed = pack_cdn(&fields).unwrap();
+        let mut cursor = crate::mmtls::Cursor::new(&packed);
+        let mut keys = Vec::new();
+        for _ in 0..fields.len() {
+            keys.push(std::str::from_utf8(cursor.sized(4).unwrap()).unwrap().to_owned());
+            let _ = cursor.sized(4).unwrap();
+        }
+        cursor.end().unwrap();
+        assert_eq!(
+            keys,
+            vec![
+                "ver",
+                "weixinnum",
+                "seq",
+                "clientversion",
+                "clientostype",
+                "authkey",
+                "nettype",
+                "acceptdupack",
+                "filetype",
+                "filekey",
+                "z_custom",
+                "thumbdata",
+                "midimgdata",
+                "filedata",
+                "blockdata",
+            ]
+        );
+        assert_eq!(unpack_cdn(&packed).unwrap(), fields);
     }
     #[test]
     fn nonpublic_addresses_rejected() {

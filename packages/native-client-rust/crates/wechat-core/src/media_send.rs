@@ -1,9 +1,9 @@
 //! The steps of one outgoing image, file, video or voice send job.
 //!
 //! `perform_media_send_guarded` in `media.rs` runs them in order: check the
-//! sources, prepare a video or send voice notes, upload, read the upload back,
-//! and submit the message. The plan is saved after each accepted upload, and
-//! a voice note is marked `submitting` before it is sent.
+//! sources, prepare a video or send voice notes, upload, and submit the
+//! message. The plan is saved after each accepted upload, and a voice note is
+//! marked `submitting` before it is sent.
 use super::*;
 use wechat_error::codes;
 
@@ -613,102 +613,7 @@ impl Core {
         Ok(())
     }
 
-    /// Read an uploaded file back. Returns the SHA-256 of a whole readback, and
-    /// whether only the first range was checked.
-    pub(super) fn read_back_send_file(
-        &self,
-        job: SendUpload<'_>,
-        permit: Option<&mut MediaAccountPermit>,
-        plan: &SendPlan,
-        cdn: &dyn crate::upstream::media::MediaTransport,
-        state: &mut wechat_protocol::AccountState,
-    ) -> Result<(Vec<String>, bool)> {
-        let SendUpload {
-            account,
-            id,
-            source_file,
-            ..
-        } = job;
-        let callback = |n, t| self.progress_media(account, id, n, t);
-        let mut verified = vec![];
-        let mut first_range_only = false;
-        if let Some(u) = &plan.uploaded_file {
-            let fence = permit
-                .is_some()
-                .then(|| self.media_authorization_fence(account))
-                .transpose()?;
-            let readback = cdn_transfer(permit, self, account, || {
-                read_back_uploaded_file(cdn, u, source_file, &callback)
-            })?;
-            if let Some(fence) = fence {
-                *state = self.resume_media_state(account, id, &fence)?;
-            }
-            match readback {
-                Readback::Whole(sha256) => verified.push(sha256),
-                Readback::FirstRange => first_range_only = true,
-            }
-        }
-        Ok((verified, first_range_only))
-    }
-
-    /// Download every uploaded image and video variant and check its SHA-256.
-    pub(super) fn verify_uploaded_variants(
-        &self,
-        account: &str,
-        id: &str,
-        mut permit: Option<&mut MediaAccountPermit>,
-        plan: &SendPlan,
-        cdn: &dyn crate::upstream::media::MediaTransport,
-        state: &mut wechat_protocol::AccountState,
-    ) -> Result<Vec<String>> {
-        let callback = |n, t| self.progress_media(account, id, n, t);
-        let mut verified = vec![];
-        if let Some(receipt) = &plan.uploaded_image {
-            for variant in receipt.variants_for_verification() {
-                let fence = self.media_authorization_fence(account)?;
-                let downloaded = cdn_transfer(permit.as_deref_mut(), self, account, || {
-                    cdn.download(&variant.descriptor, &callback)
-                })?;
-                *state = self.resume_media_state(account, id, &fence)?;
-                ensure!(
-                    downloaded.sha256 == variant.sha256,
-                    codes::MEDIA_INTEGRITY_FAILED
-                );
-                wechat_protocol::media::inspect_image(&downloaded.bytes)?;
-                verified.push(downloaded.sha256);
-            }
-        }
-        if let Some(u) = &plan.uploaded_video {
-            for variant in [&u.video, &u.thumbnail]
-                .into_iter()
-                .chain(u.original.as_ref())
-            {
-                let route = (variant.descriptor.quality == MediaQuality::Video
-                    && variant
-                        .descriptor
-                        .expected_bytes
-                        .is_some_and(|length| length > 25 * 1024 * 1024))
-                .then_some(LargeCdnRoute::VideoDownload);
-                let download_cdn = self
-                    .account_upstream(account)?
-                    .media_transport_route(state, route)?;
-                self.save_state(account, state)?;
-                let fence = self.media_authorization_fence(account)?;
-                let downloaded = cdn_transfer(permit.as_deref_mut(), self, account, || {
-                    download_cdn.download_to(&variant.descriptor, &callback, &mut std::io::sink())
-                })?;
-                *state = self.resume_media_state(account, id, &fence)?;
-                ensure!(
-                    downloaded.sha256 == variant.sha256,
-                    codes::MEDIA_INTEGRITY_FAILED
-                );
-                verified.push(downloaded.sha256);
-            }
-        }
-        Ok(verified)
-    }
-
-    /// Record the readback on the job and submit the message.
+    /// Record the completed upload digests on the job and submit the message.
     pub(super) fn submit_verified_upload(
         &self,
         account: &str,
@@ -716,14 +621,10 @@ impl Core {
         plan: &SendPlan,
         mut state: wechat_protocol::AccountState,
         verified: Vec<String>,
-        first_range_only: bool,
     ) -> Result<()> {
         let mut row = self.store.media_job(account, id)?;
         row.data["result"]["uploadReadbackVerified"] = true.into();
         row.data["result"]["verifiedSha256"] = verified.into();
-        if first_range_only {
-            row.data["result"]["uploadReadbackScope"] = "first_range".into();
-        }
         self.store.save_media_job(account, &row)?;
         self.phase_media(account, id, "submitting")?;
         let body = match plan.request.kind {
@@ -765,6 +666,30 @@ impl Core {
             }
         }
     }
+}
+
+/// Collect plaintext SHA-256 digests recorded on the completed CDN upload receipts.
+pub(super) fn uploaded_variant_sha256s(plan: &SendPlan) -> Vec<String> {
+    let mut verified = Vec::new();
+    if let Some(file) = &plan.uploaded_file {
+        verified.push(file.sha256.clone());
+    }
+    if let Some(receipt) = &plan.uploaded_image {
+        verified.extend(
+            receipt
+                .variants_for_verification()
+                .map(|variant| variant.sha256.clone()),
+        );
+    }
+    if let Some(video) = &plan.uploaded_video {
+        verified.extend(
+            [&video.video, &video.thumbnail]
+                .into_iter()
+                .chain(video.original.as_ref())
+                .map(|variant| variant.sha256.clone()),
+        );
+    }
+    verified
 }
 
 #[cfg(test)]

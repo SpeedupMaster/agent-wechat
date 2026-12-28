@@ -482,7 +482,9 @@ async fn send_interrupted_during_preparing_resumes_after_restart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_interrupted_during_readback_resumes_without_reuploading() {
     let (_dir, core, upstream) = setup_core(png(2));
-    let held = upstream.arm_hold(StopHold::Download);
+    // Hold the account slot so we can stage completed upload receipts and
+    // `phase = readback` before the worker runs.
+    let slot = core.lock_media_job("one").await.unwrap();
     let job = core
         .send_media(
             "one",
@@ -491,14 +493,24 @@ async fn send_interrupted_during_readback_resumes_without_reuploading() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        tokio::task::spawn_blocking(move || held.recv_timeout(TEST_WAIT).unwrap())
-            .await
-            .unwrap(),
-        StopHold::Download
+    let mut plan = tests::saved_plan(&core, &job.id);
+    plan.uploaded_image = Some(
+        ImageUploadReceipt::new(
+            UploadedImage {
+                original: None,
+                standard: upstream.uploaded(MediaQuality::Standard, "standard.png"),
+                thumbnail: upstream.uploaded(MediaQuality::Thumbnail, "thumb.png"),
+            },
+            ImageSendQuality::Standard,
+        )
+        .unwrap(),
     );
-    core.stopping.store(true, Ordering::SeqCst);
-    upstream.release();
+    core.save_send_plan("one", &job.id, &plan).unwrap();
+    let mut row = core.store.media_job("one", &job.id).unwrap();
+    row.phase = "readback".into();
+    core.store.save_media_job("one", &row).unwrap();
+    upstream.arm_stop_on_next_route(&core);
+    drop(slot);
     wait_idle(&core, &job.id).await;
 
     let paused = core.media_job("one", &job.id).unwrap();
@@ -506,7 +518,8 @@ async fn send_interrupted_during_readback_resumes_without_reuploading() {
     assert_eq!(paused.phase, "readback");
     assert_eq!(paused.attempts, 1);
     assert!(paused.reason.is_none());
-    assert_eq!(upstream.uploads.load(Ordering::SeqCst), 1);
+    assert_eq!(upstream.uploads.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream.downloads.load(Ordering::SeqCst), 0);
     assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 0);
 
     let core2 = restart_core(core, upstream.clone()).await;
@@ -516,8 +529,9 @@ async fn send_interrupted_during_readback_resumes_without_reuploading() {
     let settled = core2.media_job("one", &job.id).unwrap();
     assert_eq!(settled.state, "accepted", "{settled:?}");
     assert_eq!(settled.attempts, 2);
-    // Saved upload receipts are reused; the CDN upload never runs a second time.
-    assert_eq!(upstream.uploads.load(Ordering::SeqCst), 1);
+    // Saved upload receipts are reused and submitted directly without CDN readback.
+    assert_eq!(upstream.uploads.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream.downloads.load(Ordering::SeqCst), 0);
     assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 1);
 }
 

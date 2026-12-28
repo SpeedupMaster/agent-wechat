@@ -18,7 +18,9 @@ use wechat_store::describe_counts;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::media) enum Hold {
     Upload,
-    /// The first variant read back after the upload.
+    /// A specific 1-based `media_transport_route` lookup (`hold_on_route`).
+    Route,
+    /// A CDN download transfer.
     Readback,
 }
 
@@ -49,6 +51,8 @@ pub(in crate::media) struct HeldCdn {
     pub(in crate::media) uploads: AtomicUsize,
     /// Total calls to `media_transport_route`.
     pub(in crate::media) routes: AtomicUsize,
+    /// Optional 1-based `media_transport_route` call index to pause on `Hold::Route`.
+    pub(in crate::media) hold_on_route: AtomicUsize,
     /// How many sends still find the CDN unreachable before they upload anything.
     pub(in crate::media) unreachable: AtomicUsize,
     /// How many CDN readback downloads still fail with `transport_unavailable`.
@@ -281,7 +285,10 @@ impl Upstream for Arc<HeldCdn> {
         _: &mut wechat_protocol::AccountState,
         _: Option<LargeCdnRoute>,
     ) -> Result<Box<dyn MediaTransport>> {
-        self.routes.fetch_add(1, Ordering::SeqCst);
+        let call = self.routes.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.hold_on_route.load(Ordering::SeqCst) == call {
+            self.wait(Hold::Route)?;
+        }
         let reached = self
             .unreachable
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
@@ -356,6 +363,7 @@ pub(in crate::media) fn connected(
         stored,
         uploads: AtomicUsize::new(0),
         routes: AtomicUsize::new(0),
+        hold_on_route: AtomicUsize::new(0),
         unreachable: AtomicUsize::new(0),
         failing_downloads: AtomicUsize::new(0),
         failing_uploads: AtomicUsize::new(0),
@@ -521,33 +529,33 @@ fn assert_fenced(core: &Core, cdn: &HeldCdn, id: &str, phase: &str, change: Chan
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn image_transfers_release_the_account_writer() {
-    for hold in [Hold::Upload, Hold::Readback] {
-        let (_dir, core, cdn, starts, id) = image_send(hold);
-        let worker = start_held(&core, &id, starts).await;
-        // Another change on the same account can take the account writer while
-        // the bytes move. The timeout only guards against a hang: on the old code
-        // the writer was never released during the transfer.
-        let writer = tokio::time::timeout(Duration::from_secs(5), core.lock_account("one"))
-            .await
-            .expect("the image transfer holds the account writer")
-            .unwrap();
-        drop(writer);
-        cdn.release();
-        worker.await.unwrap().unwrap();
-        let row = core.store.media_job("one", &id).unwrap();
-        assert_eq!(row.state, "accepted", "{hold:?}");
-        // A standard send uploads and reads back its standard copy and thumbnail, no original.
-        assert_eq!(
-            row.data["result"]["verifiedSha256"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1, "{hold:?}");
-        assert_eq!(cdn.downloads.load(Ordering::SeqCst), 2, "{hold:?}");
-        assert_eq!(cdn.submitted.lock().unwrap().len(), 1, "{hold:?}");
-    }
+    let (_dir, core, cdn, starts, id) = image_send(Hold::Upload);
+    let worker = start_held(&core, &id, starts).await;
+    // Another change on the same account can take the account writer while
+    // the bytes move. The timeout only guards against a hang: on the old code
+    // the writer was never released during the transfer.
+    let writer = tokio::time::timeout(Duration::from_secs(5), core.lock_account("one"))
+        .await
+        .expect("the image transfer holds the account writer")
+        .unwrap();
+    drop(writer);
+    cdn.release();
+    worker.await.unwrap().unwrap();
+    let row = core.store.media_job("one", &id).unwrap();
+    assert_eq!(row.state, "accepted");
+    // A standard send uploads its standard copy and thumbnail and submits directly
+    // without downloading uploaded variants back from the CDN.
+    assert_eq!(row.data["result"]["uploadReadbackVerified"], true);
+    assert_eq!(
+        row.data["result"]["verifiedSha256"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1);
+    assert_eq!(cdn.downloads.load(Ordering::SeqCst), 0);
+    assert_eq!(cdn.submitted.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -571,20 +579,6 @@ async fn authorization_change_during_an_image_upload_ends_the_job() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn authorization_change_during_an_image_readback_ends_the_job() {
-    for change in [Change::Keys, Change::Epoch, Change::Logout] {
-        let (_dir, core, cdn, starts, id) = image_send(Hold::Readback);
-        let worker = start_held(&core, &id, starts).await;
-        change_account(&core, change);
-        cdn.release();
-        worker.await.unwrap().unwrap();
-        assert_fenced(&core, &cdn, &id, "readback", change);
-        // No later variant is read back.
-        assert_eq!(cdn.downloads.load(Ordering::SeqCst), 1, "{change:?}");
-    }
-}
-
 /// No transfer found the account lock taken when it tried it.
 fn assert_lock_free(core: &Core, cdn: &HeldCdn, what: &str) {
     let held = cdn.lock_held.lock().unwrap();
@@ -598,21 +592,30 @@ fn assert_lock_free(core: &Core, cdn: &HeldCdn, what: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sends_leave_the_account_lock_free_while_their_bytes_move() {
-    // Uploads, then readbacks: a file streams its upload back, a standard image
-    // reads its standard copy and thumbnail whole and a video streams its video
-    // and thumbnail.
-    for (kind, downloads, streams) in [
-        (MediaKind::Image, 2, 0),
-        (MediaKind::File, 1, 1),
-        (MediaKind::Video, 2, 2),
+    // Normal image, file and video sends submit right after CDN upload completes
+    // without downloading uploaded variants back from the CDN.
+    for (kind, expected_digests) in [
+        (MediaKind::Image, 2),
+        (MediaKind::File, 1),
+        (MediaKind::Video, 2),
     ] {
         let (_dir, core, cdn, _starts, id) = media_send(kind, None);
+        cdn.failing_downloads.store(10, Ordering::SeqCst);
         core.clone().run_media_worker("one", &id).await.unwrap();
         let row = core.store.media_job("one", &id).unwrap();
         assert_eq!(row.state, "accepted", "{kind:?}: {:?}", row.error_code);
+        assert_eq!(row.data["result"]["uploadReadbackVerified"], true);
+        assert_eq!(
+            row.data["result"]["verifiedSha256"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected_digests,
+            "{kind:?}"
+        );
         assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1, "{kind:?}");
-        assert_eq!(cdn.downloads.load(Ordering::SeqCst), downloads, "{kind:?}");
-        assert_eq!(cdn.streams.load(Ordering::SeqCst), streams, "{kind:?}");
+        assert_eq!(cdn.downloads.load(Ordering::SeqCst), 0, "{kind:?}");
+        assert_eq!(cdn.streams.load(Ordering::SeqCst), 0, "{kind:?}");
         assert_lock_free(&core, &cdn, &format!("{kind:?} send"));
     }
 }

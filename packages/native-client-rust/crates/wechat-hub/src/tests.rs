@@ -232,6 +232,16 @@ async fn starts_with_a_configured_computer_name() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn starts_with_default_os_computer_name() {
+    let default_name = Core::default_computer_name();
+    assert!(Core::check_computer_name(&default_name).is_ok());
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(Options::new(data.path().join("hub"))).await.unwrap();
+    assert_eq!(status(&hub).await["state"], "ready");
+    hub.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rejects_bad_settings_before_opening_the_data_folder() {
     let data = tempfile::tempdir().unwrap();
     let folder = data.path().join("hub");

@@ -250,3 +250,71 @@ test("a late-delivered mention sent before the group boundary keeps that boundar
   value.state.beginDispatch(late.id, { messageIds: [late.id], assets: [] } as any, { boundary: { createdAt: late.createdAt } });
   assert.deepEqual(value.state.groupBoundary("r@chatroom"), { cursor: "2", messageId: "m1", createdAt: "2026-10-20T12:00:00Z" });
 });
+test("mid-run reconnect catch-up with enforceQueueCap keeps total queued work capped at NATIVE_CATCH_UP_LIMIT without re-reading stored items", async (t) => {
+  const value = fixture(t);
+  value.state.finish("m1");
+  const now = Date.now();
+  const createdAt = new Date(now - 60000).toISOString();
+  for (let i = 0; i < 80; i++) {
+    value.add(String(10 + i), { ...value.message, id: `queued${i}`, serverId: String(100 + i), createdAt });
+  }
+  const events: Array<ReturnType<typeof commitEvent>> = [];
+  for (let i = 0; i < 60; i++) {
+    value.store.set(`reconn${i}`, { ...value.message, id: `reconn${i}`, serverId: String(1000 + i), createdAt });
+    events.push(commitEvent(String(200 + i), `reconn${i}`, now - 60000));
+  }
+  const readIds: string[] = [];
+  const baseMessage = value.client.message;
+  Object.assign(value.client, journal(events), {
+    message: async (accountId: string, id: string) => {
+      readIds.push(id);
+      return baseMessage(accountId, id);
+    },
+  });
+
+  await synchronizeNativeEvents(value.client, "a", value.state, { now, includeQueued: false, enforceQueueCap: true });
+  const ids = value.state.items().map((item) => item.id);
+  assert.equal(ids.length, NATIVE_CATCH_UP_LIMIT);
+  assert.equal(ids[0], "queued40");
+  assert.equal(ids.at(-1), "reconn59");
+  assert.equal(value.state.skipped.limit, 40);
+  // Already-queued items were counted toward the cap without redundant HTTP message reads.
+  assert.ok(readIds.every((id) => id.startsWith("reconn")));
+
+  // A second mid-run reconnect still cannot push total queued items past NATIVE_CATCH_UP_LIMIT.
+  const secondEvents: Array<ReturnType<typeof commitEvent>> = [];
+  for (let i = 0; i < 50; i++) {
+    value.store.set(`reconn2_${i}`, { ...value.message, id: `reconn2_${i}`, serverId: String(2000 + i), createdAt });
+    secondEvents.push(commitEvent(String(300 + i), `reconn2_${i}`, now - 60000));
+  }
+  Object.assign(value.client, journal([...events, ...secondEvents]));
+  await synchronizeNativeEvents(value.client, "a", value.state, { now, includeQueued: false, enforceQueueCap: true });
+  const afterSecond = value.state.items().map((item) => item.id);
+  assert.equal(afterSecond.length, NATIVE_CATCH_UP_LIMIT);
+  assert.equal(afterSecond[0], "reconn10");
+  assert.equal(afterSecond.at(-1), "reconn2_49");
+  assert.equal(value.state.skipped.limit, 90);
+});
+test("recalled messages during a catch-up page do not consume catch-up cap slots", async (t) => {
+  const value = fixture(t);
+  value.state.finish("m1");
+  const now = Date.now();
+  const createdAt = new Date(now - 60000).toISOString();
+  const events: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < 105; i++) {
+    value.store.set(`m_${i}`, { ...value.message, id: `m_${i}`, serverId: String(5000 + i), createdAt });
+    events.push(commitEvent(String(10 + i), `m_${i}`, now - 60000));
+  }
+  for (let i = 0; i < 10; i++) {
+    events.push({
+      cursor: String(200 + i),
+      kind: "message.recalled",
+      createdAt: new Date(now - 30000).toISOString(),
+      data: { messageId: `m_${i}`, threadId: "u", serverId: String(5000 + i), observedAt: new Date(now - 30000).toISOString() },
+    });
+  }
+  Object.assign(value.client, journal(events as Array<ReturnType<typeof commitEvent>>));
+  await synchronizeNativeEvents(value.client, "a", value.state, { now });
+  assert.equal(value.state.items().length, 95);
+  assert.equal(value.state.skipped.limit, 0);
+});

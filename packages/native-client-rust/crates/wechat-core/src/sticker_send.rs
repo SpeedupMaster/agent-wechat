@@ -139,12 +139,15 @@ impl Core {
                 (sticker_id.to_ascii_lowercase(), None, None, String::new())
             };
         let id = format!("job_{}", uuid::Uuid::new_v4());
+        let created_at = wechat_protocol::wire::unix_time()?;
+        let seq = u32::from_le_bytes(wechat_protocol::crypto::random::<4>()?).max(1);
+        let client_id = format!("{}_{created_at}_{seq}", request.thread_id);
         let plan = StickerSendPlan {
             request: request.sealed(),
             media_quote,
             fence: self.media_authorization_fence(account)?,
-            client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
-            created_at: wechat_protocol::wire::unix_time()?,
+            client_id,
+            created_at,
             cache_month: String::new(),
             content_id,
             source_md5,

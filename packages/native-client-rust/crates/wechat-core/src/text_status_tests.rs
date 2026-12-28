@@ -168,7 +168,12 @@ async fn icons_publish_read_idempotency_and_clear_roundtrip() {
     assert_eq!(created.icon_label, "Coffee");
     assert_eq!(created.text, "  hello\n\nworld  ");
     assert_eq!(created.visibility, input.visibility);
-    assert_eq!(upstream.published.lock().unwrap().len(), 1);
+    let published = upstream.published.lock().unwrap();
+    assert_eq!(published.len(), 1);
+    let sent_client_id = published[0].client_msg_id.as_deref().unwrap();
+    assert!(!sent_client_id.starts_with("aw_"));
+    assert_eq!(sent_client_id.len(), 32);
+    drop(published);
 
     // Same key + same payload replays without hitting upstream again.
     let replay = core

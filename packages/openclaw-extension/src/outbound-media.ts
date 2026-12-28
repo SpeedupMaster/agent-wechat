@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { NativeWeChatClient } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
 import { deliverNativeMediaPayload, validateNativeMediaSendOptions, type NativeMediaSendOptions, type OutboundMediaAccess } from "./native-media-send.ts";
+import type { NativePacing } from "./native-pacing.ts";
 import { nativeOutboundDelivery, submitNativeText, type NativeOutboundDelivery } from "./native-send.ts";
 import { isOpenClawTypingDisabled, sendNativeTyping } from "./native-typing.ts";
 import { validateWeChatMentionSend, type WeChatTextMentions } from "./outbound-mentions.ts";
@@ -32,14 +33,15 @@ async function withAttachmentTyping<T>(
   client: Parameters<typeof sendNativeTyping>[0],
   nativeAccountId: string,
   to: string,
-  audioAsVoice: boolean,
   beforeSend: (() => Promise<void>) | undefined,
-  run: (startTypingBeforeUpload: () => Promise<void>) => Promise<T>,
+  run: (startTypingBeforeUpload: () => Promise<void>, markTextDelivered: () => void) => Promise<T>,
 ): Promise<T> {
-  const mode = audioAsVoice ? "recording" : "typing";
+  // Keep normal typing for pre-rendered uploads instead of flashing "recording" during upload RTT.
+  const mode = "typing" as const;
   const typingDisabled = isOpenClawTypingDisabled(cfg);
   let typingAttempted = false;
   let typingStarted = false;
+  let textDelivered = false;
   const startTypingBeforeUpload = async () => {
     await beforeSend?.();
     if (!typingDisabled && !typingAttempted) {
@@ -47,10 +49,13 @@ async function withAttachmentTyping<T>(
       typingStarted = await sendNativeTyping(client, nativeAccountId, to, true, { mode });
     }
   };
+  const markTextDelivered = () => {
+    textDelivered = true;
+  };
   try {
-    return await run(startTypingBeforeUpload);
+    return await run(startTypingBeforeUpload, markTextDelivered);
   } finally {
-    if (typingStarted) {
+    if (typingStarted && !textDelivered) {
       await sendNativeTyping(client, nativeAccountId, to, false, { mode });
     }
   }
@@ -90,7 +95,7 @@ export async function sendWeChatMedia(
     });
   }
   const quote = replyToId ? await resolveWeChatReplyQuote(client, nativeAccountId, to, replyToId) : undefined;
-  return withAttachmentTyping(cfg, client, nativeAccountId, to, audioAsVoice, beforeSend, (startTypingBeforeUpload) =>
+  return withAttachmentTyping(cfg, client, nativeAccountId, to, beforeSend, (startTypingBeforeUpload, markTextDelivered) =>
     deliverNativeMediaPayload({
       client,
       account,
@@ -104,6 +109,7 @@ export async function sendWeChatMedia(
       textKey: () => captionIdempotencyKey(key),
       beforeAttachmentSend: startTypingBeforeUpload,
       beforeTextSend: beforeSend,
+      onTextDelivered: markTextDelivered,
       mediaAccess,
     }),
   );
@@ -141,7 +147,7 @@ export async function sendWeChatMediaBatch(
   const baseKey = idempotencyKey ?? randomUUID();
   const mediaKey = hooks?.itemKey ?? ((index: number) => (index === 0 ? baseKey : batchFallbackItemKey(baseKey, index)));
   const quote = replyToId ? await resolveWeChatReplyQuote(client, nativeAccountId, to, replyToId) : undefined;
-  return withAttachmentTyping(cfg, client, nativeAccountId, to, audioAsVoice, beforeSend, (startTypingBeforeUpload) =>
+  return withAttachmentTyping(cfg, client, nativeAccountId, to, beforeSend, (startTypingBeforeUpload, markTextDelivered) =>
     deliverNativeMediaPayload({
       client,
       account,
@@ -156,6 +162,7 @@ export async function sendWeChatMediaBatch(
       beforeAttachmentSend: startTypingBeforeUpload,
       beforeTextSend: beforeSend,
       onPartDelivered: hooks?.onPartDelivered,
+      onTextDelivered: markTextDelivered,
       mediaAccess,
     }),
   );
@@ -171,6 +178,9 @@ export async function deliverNativeReplyPayload(params: {
   nextKey: () => string;
   beforeSend: () => Promise<void>;
   beforeAttachmentSend: (audioAsVoice: boolean) => () => Promise<void>;
+  onTextDelivered?: () => void;
+  pacing?: NativePacing;
+  signal?: AbortSignal;
 }): Promise<boolean> {
   await params.beforeSend();
   const nativeAccount = params.account.native;
@@ -205,12 +215,16 @@ export async function deliverNativeReplyPayload(params: {
       textKey: () => params.nextKey(),
       beforeAttachmentSend: params.beforeAttachmentSend(audioAsVoice),
       beforeTextSend: params.beforeSend,
+      onTextDelivered: params.onTextDelivered,
+      pacing: params.pacing,
+      signal: params.signal,
     });
     return true;
   }
   if (text) {
     await params.beforeSend();
     await submitNativeText(params.client, nativeAccount.accountId, params.threadId, text, params.nextKey(), { mentions: options.mentions, quote });
+    params.onTextDelivered?.();
     return true;
   }
   return false;

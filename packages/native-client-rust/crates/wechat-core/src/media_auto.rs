@@ -43,18 +43,15 @@ pub(super) fn allowed(asset: &MediaAsset, limit: u64) -> bool {
         return true;
     }
     if asset.kind == MediaKind::Voice {
-        return asset.variant == MediaVariant::Normal;
+        return asset.variant == MediaVariant::Normal
+            && limit > 0
+            && asset
+                .advertised_byte_length
+                .is_none_or(|size| size > 0 && size <= limit);
     }
     matches!(
         (asset.kind, asset.variant),
-        (
-            MediaKind::Image,
-            MediaVariant::Standard | MediaVariant::Original
-        ) | (
-            MediaKind::Video,
-            MediaVariant::Normal | MediaVariant::Original
-        ) | (MediaKind::File, MediaVariant::Original)
-            | (MediaKind::Sticker, MediaVariant::Original)
+        (MediaKind::Image, MediaVariant::Standard) | (MediaKind::Sticker, MediaVariant::Original)
     ) && limit > 0
         && asset
             .advertised_byte_length
@@ -240,5 +237,116 @@ impl Core {
             })
             .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(
+        kind: MediaKind,
+        variant: MediaVariant,
+        advertised_byte_length: Option<u64>,
+        favorite_id: Option<u32>,
+    ) -> MediaAsset {
+        MediaAsset {
+            id: "asset".into(),
+            account_id: "one".into(),
+            message_id: favorite_id.is_none().then(|| "msg".into()),
+            favorite_id,
+            item_id: None,
+            kind,
+            variant,
+            actual_variant: None,
+            state: "pending".into(),
+            content_type: None,
+            byte_length: None,
+            advertised_byte_length,
+            auto_download_allowed: None,
+            sha256: None,
+            filename: None,
+            expires_at: None,
+            reason: None,
+            retryable: true,
+            job_id: None,
+            content_url: None,
+            animation_frames: None,
+            official_writeback: "pending".into(),
+            preview: None,
+        }
+    }
+
+    #[test]
+    fn chat_auto_download_fetches_previews_standard_images_stickers_and_voices_only() {
+        let limit = 1024;
+        // Thumbnails stay automatic regardless of limit.
+        for kind in [MediaKind::Image, MediaKind::Video, MediaKind::Sticker] {
+            assert!(allowed(&asset(kind, MediaVariant::Thumbnail, None, None), 0));
+            assert!(allowed(
+                &asset(kind, MediaVariant::Thumbnail, Some(512), None),
+                limit
+            ));
+        }
+        // Standard images and stickers obey limit > 0 and advertised size <= limit.
+        assert!(allowed(
+            &asset(MediaKind::Image, MediaVariant::Standard, Some(1024), None),
+            limit
+        ));
+        assert!(!allowed(
+            &asset(MediaKind::Image, MediaVariant::Standard, Some(1025), None),
+            limit
+        ));
+        assert!(!allowed(
+            &asset(MediaKind::Image, MediaVariant::Standard, Some(128), None),
+            0
+        ));
+        assert!(allowed(
+            &asset(MediaKind::Sticker, MediaVariant::Original, Some(512), None),
+            limit
+        ));
+        assert!(!allowed(
+            &asset(MediaKind::Sticker, MediaVariant::Original, Some(512), None),
+            0
+        ));
+        // Voice notes respect auto_download_max_bytes == 0 and size limits.
+        assert!(allowed(
+            &asset(MediaKind::Voice, MediaVariant::Normal, Some(256), None),
+            limit
+        ));
+        assert!(!allowed(
+            &asset(MediaKind::Voice, MediaVariant::Normal, Some(256), None),
+            0
+        ));
+        assert!(!allowed(
+            &asset(MediaKind::Voice, MediaVariant::Encoded, Some(256), None),
+            limit
+        ));
+        // Original photos, videos, and files require explicit on-demand downloads.
+        for (kind, variant) in [
+            (MediaKind::Image, MediaVariant::Original),
+            (MediaKind::Video, MediaVariant::Normal),
+            (MediaKind::Video, MediaVariant::Original),
+            (MediaKind::File, MediaVariant::Original),
+        ] {
+            assert!(
+                !allowed(&asset(kind, variant, Some(128), None), limit),
+                "{kind:?}/{variant:?} must not auto-download"
+            );
+        }
+        // Favorites retain their independent 5 MiB original image policy.
+        assert!(allowed(
+            &asset(MediaKind::Image, MediaVariant::Original, Some(1024), Some(7)),
+            0
+        ));
+        assert!(!allowed(
+            &asset(
+                MediaKind::Image,
+                MediaVariant::Original,
+                Some(FAVORITE_IMAGE_AUTO_DOWNLOAD_LIMIT + 1),
+                Some(7)
+            ),
+            limit
+        ));
     }
 }

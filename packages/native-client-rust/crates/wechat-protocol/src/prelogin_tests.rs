@@ -784,3 +784,204 @@ fn login_attempt_accepts_all_three_pinned_business_key_versions() {
         assert!(attempt.validate_at(1100).is_err());
     }
 }
+
+struct CountingStreams(std::sync::atomic::AtomicUsize);
+impl crate::transport::StreamTransport for CountingStreams {
+    fn connect<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+        _timeout: std::time::Duration,
+    ) -> crate::transport::TransportFuture<'a, Result<Box<dyn crate::transport::AsyncByteStream>>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Box::pin(async { Err(crate::transport::TransportError::Disconnected.into()) })
+    }
+}
+
+struct StepClock(std::sync::atomic::AtomicU64);
+impl crate::transport::Clock for StepClock {
+    fn monotonic_ms(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+    fn unix_time_ms(&self) -> Result<u64> {
+        Ok(1_700_000_000_000 + self.monotonic_ms())
+    }
+}
+
+struct PreloginHttp {
+    access_psk: Vec<u8>,
+    statuses: std::sync::Mutex<VecDeque<u16>>,
+    seen_tickets: std::sync::Mutex<Vec<Vec<u8>>>,
+}
+impl crate::transport::HttpTransport for PreloginHttp {
+    fn send<'a>(
+        &'a self,
+        request: crate::transport::HttpRequest,
+    ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+        let status = self.statuses.lock().unwrap().pop_front().unwrap_or(200);
+        let matched = [b"ticket-opaque-01", b"ticket-opaque-02", b"ticket-opaque-03"]
+            .into_iter()
+            .find(|tag| request.body.windows(tag.len()).any(|w| w == *tag))
+            .expect("expected cached ticket bytes in shortlink ClientHello")
+            .to_vec();
+        self.seen_tickets.lock().unwrap().push(matched);
+        let dummy = mmtls::ShortSession {
+            access_psk: self.access_psk.clone(),
+            ticket: mmtls::Ticket {
+                kind: 1,
+                lifetime: 300,
+                reserved: 0,
+                nonce: vec![1; 12],
+                opaque: vec![1; 16],
+            },
+        };
+        let reply_envelope = raw_bf_response(SERVICE_CERT_SWITCH, b"ck", 503, 0, &[]);
+        let (_, _, _, body) =
+            mmtls::tests::handle_mock_short_exchange(&dummy, &request.body, &reply_envelope)
+                .expect("valid shortlink request");
+        Box::pin(async move {
+            Ok(crate::transport::HttpResponse {
+                status,
+                headers: Vec::new(),
+                body: if status == 200 { body } else { Vec::new() },
+            })
+        })
+    }
+}
+
+fn poll_input<'a>(long_host: &'a str, short_host: &'a str) -> PreloginInput<'a> {
+    PreloginInput {
+        long_host,
+        short_host,
+        cgi: 503,
+        path: "/cgi-bin/micromsg-bin/checkloginqrcode",
+        plain: b"synthetic-poll",
+        cookie: b"",
+        auth_key: b"",
+        cert: PreloginCert::region(false),
+    }
+}
+
+fn make_test_ticket(tag: &[u8; 16]) -> mmtls::Ticket {
+    mmtls::Ticket {
+        kind: 1,
+        lifetime: 300,
+        reserved: 0,
+        nonce: vec![0x24; 12],
+        opaque: tag.to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn prelogin_reuses_and_rotates_cached_tickets_until_rejected_expired_or_redirected() {
+    use std::sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex,
+    };
+
+    let psk = vec![0x42; 32];
+    let streams = Arc::new(CountingStreams(AtomicUsize::new(0)));
+    let http = Arc::new(PreloginHttp {
+        access_psk: psk.clone(),
+        statuses: Mutex::new(VecDeque::from([200, 200, 500])),
+        seen_tickets: Mutex::default(),
+    });
+    let clock = Arc::new(StepClock(AtomicU64::new(1_000)));
+    let transport = ProtocolTransport::new(streams.clone(), http.clone(), clock.clone());
+    seed_prelogin_tickets_for_test(
+        &transport,
+        "long.weixin.qq.com",
+        psk.clone(),
+        vec![
+            make_test_ticket(b"ticket-opaque-01"),
+            make_test_ticket(b"ticket-opaque-02"),
+            make_test_ticket(b"ticket-opaque-03"),
+        ],
+        1,
+    );
+
+    let options = NativeOptions::default();
+    // `exchange` performs two attempts (primary cert -> -305 -> alternate cert),
+    // reusing cached tickets 1 and 2 with zero long-link handshakes.
+    let err = exchange(
+        &options,
+        &transport,
+        poll_input("long.weixin.qq.com", "short.weixin.qq.com"),
+        PreloginPolicy::CERT_SWITCH_ONLY,
+        |_| Ok(()),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(
+        err.downcast_ref::<ServiceRejected>().copied(),
+        Some(ServiceRejected {
+            service: Service::NativeEnvelope,
+            code: SERVICE_CERT_SWITCH,
+        })
+    );
+    assert_eq!(streams.0.load(Ordering::Acquire), 0);
+
+    // Next step rotates to ticket 3; HTTP 500 invalidates the cached entry.
+    let poll = poll_input("long.weixin.qq.com", "short.weixin.qq.com");
+    assert!(send_step(&options, &transport, &poll, || Ok(()))
+        .await
+        .is_err());
+    assert_eq!(streams.0.load(Ordering::Acquire), 0);
+    assert_eq!(
+        *http.seen_tickets.lock().unwrap(),
+        vec![
+            b"ticket-opaque-01".to_vec(),
+            b"ticket-opaque-02".to_vec(),
+            b"ticket-opaque-03".to_vec(),
+        ]
+    );
+
+    // After invalidation, the next call must attempt a new long-link handshake.
+    assert!(send_step(&options, &transport, &poll, || Ok(()))
+        .await
+        .is_err());
+    assert_eq!(streams.0.load(Ordering::Acquire), 1);
+
+    // Re-seed and verify separate transports (distinct streams or distinct http),
+    // host changes, and expiry all reconnect.
+    seed_prelogin_tickets_for_test(
+        &transport,
+        "long.weixin.qq.com",
+        psk.clone(),
+        vec![make_test_ticket(b"ticket-opaque-01")],
+        1,
+    );
+    let other_streams = Arc::new(CountingStreams(AtomicUsize::new(0)));
+    let other_transport =
+        ProtocolTransport::new(other_streams.clone(), http.clone(), clock.clone());
+    assert!(send_step(&options, &other_transport, &poll, || Ok(()))
+        .await
+        .is_err());
+    assert_eq!(other_streams.0.load(Ordering::Acquire), 1);
+
+    let other_http = Arc::new(PreloginHttp {
+        access_psk: psk,
+        statuses: Mutex::default(),
+        seen_tickets: Mutex::default(),
+    });
+    let other_http_transport =
+        ProtocolTransport::new(streams.clone(), other_http, clock.clone());
+    assert!(send_step(&options, &other_http_transport, &poll, || Ok(()))
+        .await
+        .is_err());
+    assert_eq!(streams.0.load(Ordering::Acquire), 2);
+
+    let redirected = poll_input("szlong.weixin.qq.com", "szshort.weixin.qq.com");
+    assert!(send_step(&options, &transport, &redirected, || Ok(()))
+        .await
+        .is_err());
+    assert_eq!(streams.0.load(Ordering::Acquire), 3);
+
+    // Past 240s (300s lifetime minus 60s expiry margin), cached ticket expires.
+    clock.0.store(250_000, Ordering::Release);
+    assert!(send_step(&options, &transport, &poll, || Ok(()))
+        .await
+        .is_err());
+    assert_eq!(streams.0.load(Ordering::Acquire), 4);
+}

@@ -8,6 +8,10 @@ services:
     # Initial native daemon accepts loopback only. Other local clients/tunnel can
     # reach host 127.0.0.1:6174; no unauthenticated bridge/public port is enabled.
     network_mode: host
+    # Uncomment `pid: host` when bind-mounting an existing host official profile
+    # (`--official`) so the single-writer guard can inspect host `/proc` PIDs/FDs
+    # and refuse takeover while the official desktop WeChat client is running.
+    # pid: host
     user: "10001:10001"
     read_only: true
     cap_drop: [ALL]

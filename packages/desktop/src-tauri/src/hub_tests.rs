@@ -611,3 +611,36 @@ fn test_port_allocator_wraps_skips_busy_and_never_repeats_ports() {
     allocator.next_offset = 0;
     assert_eq!(allocator.reserve_with(|_| true), TEST_PORT_START + 2);
 }
+
+#[test]
+fn configure_hub_environment_strips_hub_overrides_and_preserves_computer_name() {
+    use std::{collections::HashMap, ffi::OsStr};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut command = Command::new("wx");
+    command
+        .env("AGENT_WECHAT_TOKEN", "secret-token")
+        .env("AGENT_WECHAT_DATA_DIR", "/tmp/other-data")
+        .env("AGENT_WECHAT_COMPUTER_NAME", "Desktop Workstation")
+        .env("HOSTNAME", "workstation-01");
+
+    configure_hub_environment(&mut command, directory.path()).unwrap();
+
+    assert!(!STRIPPED_HUB_ENV_VARS.contains(&"AGENT_WECHAT_COMPUTER_NAME"));
+    let envs: HashMap<&OsStr, Option<&OsStr>> = command.as_std().get_envs().collect();
+    for stripped in STRIPPED_HUB_ENV_VARS {
+        assert_eq!(
+            envs.get(OsStr::new(stripped)),
+            Some(&None),
+            "expected {stripped} to be stripped"
+        );
+    }
+    assert_eq!(
+        envs.get(OsStr::new("AGENT_WECHAT_COMPUTER_NAME")),
+        Some(&Some(OsStr::new("Desktop Workstation")))
+    );
+    assert_eq!(
+        envs.get(OsStr::new("HOSTNAME")),
+        Some(&Some(OsStr::new("workstation-01")))
+    );
+}

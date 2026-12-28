@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { NativeApiError, type NativeMessage, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { NativeConsumerState } from "./native-consumer-state.ts";
 import { acceptNativeEvent, dispatchNativeMessage, nativeMayAnswer, nativeWasMentioned, projectNativeRead, startNativeReadPump } from "./native-monitor.ts";
+import { INTER_BUBBLE_MAX_MS, INTER_BUBBLE_MIN_MS, REPLY_TURNAROUND_MIN_MS } from "./native-pacing.ts";
 import { prepareNativeAttachment } from "./native-media.ts";
 import { fixture } from "./native-monitor.test-helpers.ts";
 test("structured self mentions use exact facts, unknown and display text do not activate", (t) => {
@@ -1270,4 +1271,110 @@ test("unsafe_local projected events advance the cursor without reading the messa
   assert.equal(value.state.cursor, "12");
   assert.equal(reads, 0);
   assert.equal(value.runs.length, 0);
+});
+
+test("dispatchNativeMessage enforces humanized turnaround delay for fast replies and inter-bubble pacing for multi-bubble turns", async (t) => {
+  // 1. Fast non-LLM control command or cached reply never fires in < 100ms.
+  let clock = 1_000;
+  const sleeps: number[] = [];
+  const timeline: string[] = [];
+  const fast = fixture(t);
+  fast.message.body = "/status";
+  fast.client.sendText = async (_account, _thread, text) => {
+    timeline.push(`send:${text}`);
+    return {
+      id: "send_fast",
+      accountId: "a",
+      destination: "u",
+      state: "accepted",
+      clientId: "c1",
+      serverId: null,
+      errorCode: null,
+      createdAt: "2026-10-20T12:00:01Z",
+    };
+  };
+  fast.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: { text?: string }) => Promise<void> };
+  }) => {
+    clock += 10;
+    await params.dispatcherOptions.deliver({ text: "Online" });
+    await params.dispatcherOptions.deliver({ text: "Second bubble" });
+  };
+  assert.equal(
+    await dispatchNativeMessage({
+      ...fast,
+      pacing: {
+        now: () => clock,
+        random: () => 0,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          clock += ms;
+          timeline.push(`sleep:${ms}`);
+        },
+      },
+    }),
+    "completed",
+  );
+  assert.equal(sleeps.length, 2);
+  assert.ok(sleeps[0] >= REPLY_TURNAROUND_MIN_MS - 10, `expected turnaround wait >= 390ms, got ${sleeps[0]}`);
+  assert.ok(sleeps[1] >= INTER_BUBBLE_MIN_MS && sleeps[1] <= INTER_BUBBLE_MAX_MS, `expected inter-bubble wait, got ${sleeps[1]}`);
+  assert.deepEqual(timeline, [`sleep:${sleeps[0]}`, "send:Online", `sleep:${sleeps[1]}`, "send:Second bubble"]);
+
+  // 2. Slow LLM turn that already exceeded the turnaround floor adds 0ms extra wait.
+  let slowClock = 5_000;
+  const slowSleeps: number[] = [];
+  const slow = fixture(t);
+  slow.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: { text?: string }) => Promise<void> };
+  }) => {
+    slowClock += 3_000;
+    await params.dispatcherOptions.deliver({ text: "Thoughtful response" });
+  };
+  assert.equal(
+    await dispatchNativeMessage({
+      ...slow,
+      pacing: {
+        now: () => slowClock,
+        random: () => 0.99,
+        sleep: async (ms) => {
+          slowSleeps.push(ms);
+        },
+      },
+    }),
+    "completed",
+  );
+  assert.deepEqual(slowSleeps, []);
+
+  // 3. Recall arriving during the turnaround delay cancels delivery before sendText runs.
+  let recallClock = 2_000;
+  let sentAfterRecall = 0;
+  const recalled = fixture(t);
+  recalled.client.sendText = async () => {
+    sentAfterRecall += 1;
+    throw new Error("must not send after recall");
+  };
+  recalled.core.channel.reply.dispatchReplyWithBufferedBlockDispatcher = async (params: {
+    dispatcherOptions: { deliver: (payload: { text?: string }) => Promise<void> };
+  }) => {
+    await params.dispatcherOptions.deliver({ text: "Should cancel" });
+  };
+  assert.equal(
+    await dispatchNativeMessage({
+      ...recalled,
+      pacing: {
+        now: () => recallClock,
+        random: () => 0.5,
+        sleep: async (ms) => {
+          recallClock += ms;
+          recalled.state.noteRecall({
+            threadId: recalled.message.threadId,
+            serverId: recalled.message.serverId ?? "",
+            observedAt: "2026-10-20T12:00:05Z",
+          });
+        },
+      },
+    }),
+    "ignored",
+  );
+  assert.equal(sentAfterRecall, 0);
 });

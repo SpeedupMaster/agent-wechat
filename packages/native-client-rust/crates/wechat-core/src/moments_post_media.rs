@@ -298,12 +298,24 @@ pub(crate) fn prepare_video(source: &Path) -> Result<PreparedVideo> {
     let mut command = ffmpeg(source);
     command
         .args(["-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1"])
-        .args(["-map_chapters", "-1", "-sn", "-dn", "-vf"])
+        .args([
+            "-map_chapters",
+            "-1",
+            "-sn",
+            "-dn",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-flags:a",
+            "+bitexact",
+            "-vf",
+        ])
         .arg(video_filter(original.frame_rate))
         .args(["-c:v", "libx265", "-tag:v", "hvc1", "-preset", "fast"])
         .args([
             "-x265-params",
-            "log-level=none",
+            "log-level=none:no-info=1",
             "-pix_fmt",
             "yuv420p",
             "-b:v",
@@ -348,7 +360,18 @@ fn cover(source: &Path, deadline: Instant) -> Result<Vec<u8>> {
     let mut command = ffmpeg(source);
     command
         .args(["-map", "0:V:0", "-frames:v", "1", "-an", "-sn", "-dn"])
-        .args(["-map_metadata", "-1", "-c:v", "png", "-f", "image2"])
+        .args([
+            "-map_metadata",
+            "-1",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-c:v",
+            "png",
+            "-f",
+            "image2",
+        ])
         .arg(&frame);
     execute(command, Some(&frame), deadline, &mut || Ok(()))?;
     let bytes = std::fs::read(&frame)?;

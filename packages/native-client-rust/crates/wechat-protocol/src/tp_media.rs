@@ -215,6 +215,7 @@ pub async fn fetch_tp_media_to_async(
                 method: HttpMethod::Get,
                 url: url.clone(),
                 headers: vec![
+                    ("Accept".into(), "*/*".into()),
                     ("Accept-Encoding".into(), "identity".into()),
                     ("User-Agent".into(), TP_USER_AGENT.into()),
                     ("authkey".into(), descriptor.auth_key.clone()),
@@ -788,6 +789,14 @@ mod tests {
                     .1
                     .clone();
                 assert_eq!(auth, "0123456789abcdef");
+                assert!(req
+                    .headers
+                    .iter()
+                    .any(|(k, v)| k == "User-Agent" && v == TP_USER_AGENT));
+                assert!(req
+                    .headers
+                    .iter()
+                    .any(|(k, v)| k == "Accept" && v == "*/*"));
                 self.ranges_seen.lock().unwrap().push(range.clone());
                 let (start, end) = range
                     .strip_prefix("bytes=")

@@ -3,10 +3,15 @@
 use crate::{
     business::{self, Prelogin},
     errors::{Service, ServiceRejected},
-    mmtls, protobuf as p, NativeOptions,
+    mmtls, protobuf as p,
+    transport::{Clock, HttpTransport, ProtocolTransport, StreamTransport},
+    NativeOptions,
 };
 use anyhow::{ensure, Result};
-use std::future::Future;
+use std::{
+    future::Future,
+    sync::{Arc, Weak},
+};
 
 /// Service code returned by WeChat when an auth request must follow the
 /// redirected hosts carried in `NetworkSect`.
@@ -162,26 +167,168 @@ fn decode_step(
     })
 }
 
+const MAX_PRELOGIN_CACHE_ENTRIES: usize = 16;
+
+struct PreloginCacheEntry {
+    streams: Weak<dyn StreamTransport>,
+    http: Weak<dyn HttpTransport>,
+    clock: Weak<dyn Clock>,
+    cache: mmtls::ShortLinkCache,
+}
+
+impl PreloginCacheEntry {
+    fn alive(&self) -> bool {
+        self.streams.strong_count() > 0
+            && self.http.strong_count() > 0
+            && self.clock.strong_count() > 0
+    }
+
+    fn matches(&self, transport: &ProtocolTransport) -> bool {
+        std::ptr::eq(
+            self.streams.as_ptr().cast::<()>(),
+            Arc::as_ptr(&transport.streams).cast::<()>(),
+        ) && std::ptr::eq(
+            self.http.as_ptr().cast::<()>(),
+            Arc::as_ptr(&transport.http).cast::<()>(),
+        ) && std::ptr::eq(
+            self.clock.as_ptr().cast::<()>(),
+            Arc::as_ptr(&transport.clock).cast::<()>(),
+        )
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static PRELOGIN_CACHE: std::sync::Mutex<Vec<PreloginCacheEntry>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static PRELOGIN_CACHE: std::cell::RefCell<Vec<PreloginCacheEntry>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn with_prelogin_cache<R>(f: impl FnOnce(&mut Vec<PreloginCacheEntry>) -> R) -> R {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut entries = PRELOGIN_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries.retain(PreloginCacheEntry::alive);
+        f(&mut entries)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        PRELOGIN_CACHE.with(|cell| {
+            let mut entries = cell.borrow_mut();
+            entries.retain(PreloginCacheEntry::alive);
+            f(&mut entries)
+        })
+    }
+}
+
+fn take_cached_prelogin(
+    transport: &ProtocolTransport,
+    long_host: &str,
+) -> Option<(mmtls::ShortSession, u32)> {
+    with_prelogin_cache(|entries| {
+        entries
+            .iter()
+            .find(|entry| entry.matches(transport))
+            .and_then(|entry| entry.cache.get_with_region(long_host, &*transport.clock))
+    })
+}
+
+fn prelogin_cache_entry<'a>(
+    entries: &'a mut Vec<PreloginCacheEntry>,
+    transport: &ProtocolTransport,
+) -> &'a PreloginCacheEntry {
+    let idx = if let Some(idx) = entries.iter().position(|entry| entry.matches(transport)) {
+        idx
+    } else {
+        if entries.len() >= MAX_PRELOGIN_CACHE_ENTRIES {
+            entries.remove(0);
+        }
+        entries.push(PreloginCacheEntry {
+            streams: Arc::downgrade(&transport.streams),
+            http: Arc::downgrade(&transport.http),
+            clock: Arc::downgrade(&transport.clock),
+            cache: mmtls::ShortLinkCache::default(),
+        });
+        entries.len() - 1
+    };
+    &entries[idx]
+}
+
+fn store_prelogin_session(
+    transport: &ProtocolTransport,
+    long_host: &str,
+    session: &mmtls::AsyncSession,
+) -> (mmtls::ShortSession, u32) {
+    with_prelogin_cache(|entries| {
+        let entry = prelogin_cache_entry(entries, transport);
+        entry
+            .cache
+            .put_session(long_host, session, &*transport.clock);
+        entry
+            .cache
+            .get_with_region(long_host, &*transport.clock)
+            .unwrap_or_else(|| (session.short.clone(), session.certificate_region))
+    })
+}
+
+fn invalidate_prelogin_session(transport: &ProtocolTransport, long_host: &str) {
+    with_prelogin_cache(|entries| {
+        if let Some(entry) = entries.iter().find(|entry| entry.matches(transport)) {
+            entry.cache.invalidate_host(long_host);
+        }
+    });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn seed_prelogin_tickets_for_test(
+    transport: &ProtocolTransport,
+    long_host: &str,
+    access_psk: Vec<u8>,
+    tickets: Vec<mmtls::Ticket>,
+    certificate_region: u32,
+) {
+    with_prelogin_cache(|entries| {
+        let entry = prelogin_cache_entry(entries, transport);
+        entry.cache.put_tickets_for_test(
+            long_host,
+            access_psk,
+            tickets,
+            Some(certificate_region),
+            &*transport.clock,
+        );
+    });
+}
+
 async fn send_step<F>(
     options: &NativeOptions,
-    transport: &crate::transport::ProtocolTransport,
+    transport: &ProtocolTransport,
     input: &PreloginInput<'_>,
     before_submit: F,
 ) -> Result<PreloginStep>
 where
     F: FnOnce() -> Result<()>,
 {
-    let session = mmtls::AsyncSession::connect(
-        input.long_host,
-        options.timeout,
-        options.receive_budget,
-        &*transport.streams,
-        transport.clock.clone(),
-    )
-    .await?;
-    let short = session.short.clone();
-    let region = session.certificate_region;
-    let _ = session.close().await;
+    let (short, region) = match take_cached_prelogin(transport, input.long_host) {
+        Some(cached) => cached,
+        None => {
+            let session = mmtls::AsyncSession::connect(
+                input.long_host,
+                options.timeout,
+                options.receive_budget,
+                &*transport.streams,
+                transport.clock.clone(),
+            )
+            .await?;
+            let cached = store_prelogin_session(transport, input.long_host, &session);
+            let _ = session.close().await;
+            cached
+        }
+    };
     let profile = input.cert.resolve(region)?;
     let prepared = Prelogin::prepare(input.plain, &profile, input.auth_key)?;
     let packet = business::prelogin_packet(&prepared, input.cgi, profile.version, input.cookie)?;
@@ -195,18 +342,21 @@ where
         &*transport.http,
         &*transport.clock,
     )
-    .await?;
+    .await
+    .inspect_err(|_| {
+        invalidate_prelogin_session(transport, input.long_host);
+    })?;
     decode_step(&reply, input.cgi, profile.version, |payload| {
         prepared.decrypt_reply(payload)
     })
 }
 
-/// Perform one prelogin Hybrid12 RPC with a fresh MMTLS handshake and no
-/// protocol-level retries.
+/// Perform one prelogin Hybrid12 RPC, reusing the transport's cached MMTLS
+/// prelogin ticket when available, with no protocol-level retries.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn send_once<F>(
     options: &NativeOptions,
-    transport: &crate::transport::ProtocolTransport,
+    transport: &ProtocolTransport,
     input: &PreloginInput<'_>,
     before_submit: F,
 ) -> Result<DecryptedStep>

@@ -18,7 +18,7 @@ pub(super) const PAGE_CGI: u16 = 233;
 pub(super) const PAGE_PATH: &str = "/cgi-bin/micromsg-bin/geta8key";
 /// Scene of a page opened from a Channels card.
 const PAGE_SCENE: u32 = 7;
-const PAGE_LANGUAGE: &str = "en_US";
+const PAGE_LANGUAGE: &str = "zh_CN";
 pub(super) const TRANSFER_CGI: u16 = 6673;
 pub(super) const TRANSFER_PATH: &str = "/cgi-bin/micromsg-bin/transfer/h5exttransfer";
 const TRANSFER_SCOPE: &str = "finderLive";
@@ -322,7 +322,7 @@ pub(super) fn detail_json_at(post: &ChannelsPost, millis: u64) -> Result<String>
         "platform_scene": 2,
         "pull_scene": 6,
         "scene": 146,
-        "tolang": "en",
+        "tolang": "zh_CN",
     })
     .to_string())
 }
@@ -637,7 +637,7 @@ mod tests {
             p::data(&inner, 1).unwrap(),
             post().page_url().unwrap().as_bytes()
         );
-        assert_eq!(p::data(&fields, 39).unwrap(), b"en_US");
+        assert_eq!(p::data(&fields, 39).unwrap(), b"zh_CN");
 
         let reply = p::message(&[
             base_response(0),
@@ -683,6 +683,7 @@ mod tests {
         assert_eq!(body["object_nonce_id"], "12345678901234567890");
         assert_eq!(body["scene"], 146);
         assert_eq!(body["pull_scene"], 6);
+        assert_eq!(body["tolang"], "zh_CN");
         assert_eq!(body["finder_basereq"]["scene"], 140);
         assert_eq!(
             body["finder_basereq"]["ctx_info"]["client_report_buff"],

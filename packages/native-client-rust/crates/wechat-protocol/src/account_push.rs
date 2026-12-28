@@ -47,6 +47,9 @@ impl NativeClient {
             let _ = connection.close().await;
             return Err(error.context(NativeRequestNotSubmitted));
         }
+        owner
+            .short_link
+            .put_session(&state.long_host, connection.session(), &*transport.clock);
         Ok(AsyncPushConnection {
             client: self.clone(),
             connection,
@@ -486,5 +489,71 @@ mod tests {
         assert_eq!(quiet, None);
         assert_eq!(clock.monotonic_ms() - before, 3_000);
         assert_eq!(client.account_status().unwrap().in_flight, 0);
+    }
+
+    #[test]
+    fn longlink_session_populates_account_short_link_cache() {
+        use crate::transport::{AsyncByteStream, Clock, ReadOutcome, TransportFuture};
+
+        struct FixedClock;
+        impl Clock for FixedClock {
+            fn monotonic_ms(&self) -> u64 {
+                1_000
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_001_000)
+            }
+        }
+        struct NoopStream;
+        impl AsyncByteStream for NoopStream {
+            fn read<'a>(
+                &'a mut self,
+                _buf: &'a mut [u8],
+                _timeout: Duration,
+            ) -> TransportFuture<'a, Result<ReadOutcome>> {
+                Box::pin(async { Ok(ReadOutcome::TimedOut) })
+            }
+            fn write_all<'a>(
+                &'a mut self,
+                _buf: &'a [u8],
+                _timeout: Duration,
+            ) -> TransportFuture<'a, Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn close<'a>(&'a mut self) -> TransportFuture<'a, Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let client = super::super::tests::client();
+        let owner = client.owned_account().unwrap();
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock);
+        assert!(owner
+            .short_link
+            .get_at_ms("long.weixin.qq.com", clock.monotonic_ms())
+            .is_none());
+        let session = crate::mmtls::tests::async_session_for_test(
+            Box::new(NoopStream),
+            clock.clone(),
+            vec![1; 16],
+            vec![2; 12],
+        );
+        let connection = push::AsyncConnection::from_session_for_test(session, clock.clone());
+        owner
+            .short_link
+            .put_session("long.weixin.qq.com", connection.session(), &*clock);
+        let cached = owner
+            .short_link
+            .get_at_ms("long.weixin.qq.com", clock.monotonic_ms())
+            .expect("short-link ticket populated from longlink");
+        assert_eq!(cached.access_psk, connection.session().short.access_psk);
+        assert_eq!(
+            cached.ticket.opaque,
+            connection.session().short.ticket.opaque
+        );
+        assert!(owner
+            .short_link
+            .get_for_call("long.weixin.qq.com", &*clock)
+            .is_some());
     }
 }

@@ -973,6 +973,8 @@ impl Core {
                     let raw_content = msg.content.text.as_deref().unwrap_or("");
                     let content =
                         strip_group_sender_prefix(peer, msg.sender.as_deref(), raw_content);
+                    let step_client_id =
+                        format!("{}_{}_{}", request.destination, created_at, client_num);
                     let (client_id, payload) = match msg.message_type {
                         1 => {
                             ensure!(
@@ -989,7 +991,7 @@ impl Core {
                             )
                         }
                         3 => (
-                            format!("fwd_{}_{}", op_id.replace('-', ""), step_idx),
+                            step_client_id.clone(),
                             ForwardStepPayload::Media {
                                 source_message_id: opaque_id.clone(),
                                 kind: MediaKind::Image,
@@ -1030,7 +1032,7 @@ impl Core {
                             )
                         }
                         43 => (
-                            format!("fwd_{}_{}", op_id.replace('-', ""), step_idx),
+                            step_client_id.clone(),
                             ForwardStepPayload::Media {
                                 source_message_id: opaque_id.clone(),
                                 kind: MediaKind::Video,
@@ -1043,7 +1045,7 @@ impl Core {
                                 codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE
                             );
                             (
-                                format!("fwd_{}_{}", op_id.replace('-', ""), step_idx),
+                                step_client_id.clone(),
                                 ForwardStepPayload::Sticker {
                                     source_message_id: opaque_id.clone(),
                                 },
@@ -1114,7 +1116,7 @@ impl Core {
                                 6 => {
                                     let filename = xml_field(app, "title");
                                     (
-                                        format!("fwd_{}_{}", op_id.replace('-', ""), step_idx),
+                                        step_client_id.clone(),
                                         ForwardStepPayload::Media {
                                             source_message_id: opaque_id.clone(),
                                             kind: MediaKind::File,
@@ -1123,7 +1125,7 @@ impl Core {
                                     )
                                 }
                                 8 => (
-                                    format!("fwd_{}_{}", op_id.replace('-', ""), step_idx),
+                                    step_client_id.clone(),
                                     ForwardStepPayload::Sticker {
                                         source_message_id: opaque_id.clone(),
                                     },
@@ -1133,7 +1135,7 @@ impl Core {
                                         forward_app_msg_xml(&state.own_username, trimmed)?;
                                     let title = xml_field(app, "title");
                                     (
-                                        format!("fwd_{}_{}", op_id.replace('-', ""), step_idx),
+                                        step_client_id,
                                         ForwardStepPayload::AppMsg {
                                             subtype: checked_subtype,
                                             wire_xml,

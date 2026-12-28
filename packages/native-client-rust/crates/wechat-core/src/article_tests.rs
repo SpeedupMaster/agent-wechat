@@ -691,3 +691,82 @@ async fn media_only_and_mixed_articles_return_structured_media_without_leaking_s
     let returned = serde_json::to_string(&article).unwrap();
     assert!(!returned.contains("secret") && !returned.contains("key="));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn article_fetches_send_document_headers_and_carry_same_site_redirect_cookies() {
+    let (_temporary, core, web, id) = fixture(49, &link_message(LINK), Web::default());
+    queue(
+        &web,
+        [
+            HttpResponse {
+                status: 302,
+                headers: vec![
+                    ("Location".into(), "/s/moved?x=1".into()),
+                    (
+                        "Set-Cookie".into(),
+                        "wap_sid2=cookie-secret-1; Path=/; HttpOnly; Secure".into(),
+                    ),
+                    (
+                        "Set-Cookie".into(),
+                        "pass_ticket=cookie-secret-2; Domain=.weixin.qq.com; Path=/s; Secure"
+                            .into(),
+                    ),
+                    (
+                        "Set-Cookie".into(),
+                        "foreign=ignored; Domain=other.invalid; Path=/".into(),
+                    ),
+                    ("Set-Cookie".into(), "other_path=ignored; Path=/other".into()),
+                ],
+                body: Vec::new(),
+            },
+            HttpResponse {
+                status: 302,
+                headers: vec![
+                    ("Location".into(), "/s/final".into()),
+                    (
+                        "Set-Cookie".into(),
+                        "wap_sid2=cookie-secret-updated; Path=/; Secure".into(),
+                    ),
+                    (
+                        "Set-Cookie".into(),
+                        "pass_ticket=; Path=/s; Max-Age=0".into(),
+                    ),
+                ],
+                body: Vec::new(),
+            },
+            page(200, None, PAGE),
+        ],
+    );
+    let article = core.message_article("one", &id).await.unwrap();
+    assert_eq!(article.title, "Synthetic title");
+    let fetched = web.fetched.lock().unwrap();
+    assert_eq!(fetched.len(), 3);
+    let header_of = |hop: usize, name: &str| {
+        fetched[hop]
+            .headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>()
+    };
+    for hop in 0..3 {
+        assert!(header_of(hop, "accept")[0].contains("text/html"));
+        assert_eq!(header_of(hop, "accept-language"), ["zh-CN,zh;q=0.9,en;q=0.8"]);
+        assert_eq!(header_of(hop, "upgrade-insecure-requests"), ["1"]);
+        assert_eq!(header_of(hop, "sec-fetch-site"), ["none"]);
+        assert_eq!(header_of(hop, "sec-fetch-mode"), ["navigate"]);
+        assert_eq!(header_of(hop, "sec-fetch-user"), ["?1"]);
+        assert_eq!(header_of(hop, "sec-fetch-dest"), ["document"]);
+    }
+    assert!(header_of(0, "cookie").is_empty());
+    assert_eq!(
+        header_of(1, "cookie"),
+        ["wap_sid2=cookie-secret-1; pass_ticket=cookie-secret-2"]
+    );
+    assert_eq!(
+        header_of(2, "cookie"),
+        ["wap_sid2=cookie-secret-updated"]
+    );
+    let returned = serde_json::to_string(&article).unwrap();
+    assert!(!returned.contains("cookie-secret"));
+}

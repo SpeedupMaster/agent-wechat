@@ -2,6 +2,7 @@ import { createAccountListHelpers } from "openclaw/plugin-sdk/account-helpers";
 import type { SecretInput } from "openclaw/plugin-sdk/secret-input";
 import { DEFAULT_ACCOUNT_ID, normalizeOptionalAccountId } from "openclaw/plugin-sdk/account-id";
 import { bindNativeSecretContext } from "./native-secrets.ts";
+import type { NativePacing } from "./native-pacing.ts";
 import { resolveWeChatCallsConfig, type ResolvedWeChatCallsConfig, type WeChatCallsConfig } from "./calls-config.ts";
 
 export type WeChatDmPolicy = "allowlist" | "open" | "disabled";
@@ -187,4 +188,5 @@ export interface WeChatMonitorOptions {
   setStatus: (next: any) => void;
   log?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void; error?: (...args: any[]) => void };
   cfg: any;
+  pacing?: NativePacing;
 }

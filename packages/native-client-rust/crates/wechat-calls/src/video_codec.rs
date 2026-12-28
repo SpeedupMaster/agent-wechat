@@ -477,7 +477,64 @@ impl Drop for VideoTranscoder {
     }
 }
 
-#[expect(clippy::too_many_lines)]
+fn output_encoder_args(config: TranscodeConfig) -> Vec<String> {
+    let gop = u32::from(config.fps).max(1);
+    let bitrate = format!("{}k", config.bitrate_kbps);
+    let maxrate = format!("{}k", config.bitrate_kbps.saturating_mul(3) / 2);
+    let bufsize = format!("{}k", config.bitrate_kbps);
+    let mut args = vec![
+        "-fflags".to_owned(),
+        "+bitexact".to_owned(),
+        "-flags:v".to_owned(),
+        "+bitexact".to_owned(),
+    ];
+    match config.to {
+        VideoCodec::H265 => {
+            let x265_params = format!(
+                "repeat-headers=1:bframes=0:frame-threads=1:keyint={gop}:min-keyint=1:scenecut=0:rc-lookahead=0:log-level=error:no-info=1"
+            );
+            args.extend(
+                [
+                    "-c:v", "libx265", "-preset", "ultrafast", "-tune", "zerolatency",
+                    "-pix_fmt", "yuv420p", "-b:v", &bitrate, "-maxrate", &maxrate,
+                    "-bufsize", &bufsize, "-x265-params", &x265_params, "-flush_packets", "1",
+                    "-f", "avi", "pipe:1",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+        }
+        VideoCodec::H264 => {
+            let gop_str = gop.to_string();
+            args.extend(
+                [
+                    "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                    "-pix_fmt", "yuv420p", "-g", &gop_str, "-keyint_min", "1", "-sc_threshold",
+                    "0", "-bf", "0", "-b:v", &bitrate, "-maxrate", &maxrate, "-bufsize", &bufsize,
+                    "-x264-params", "repeat-headers=1:threads=1", "-flush_packets", "1", "-f",
+                    "avi", "pipe:1",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+        }
+        VideoCodec::Jpeg => {
+            args.extend(
+                [
+                    "-strict", "unofficial", "-c:v", "mjpeg",
+                    // With a fixed quality the encoder otherwise uses frame threads, which hold
+                    // a frame back.
+                    "-threads", "1", "-pix_fmt", "yuv420p", "-color_range", "pc", "-q:v", "6",
+                    "-flush_packets", "1", "-f", "mjpeg", "pipe:1",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+        }
+    }
+    args
+}
+
 fn spawn_worker(
     ffmpeg: &Path,
     config: TranscodeConfig,
@@ -574,97 +631,7 @@ fn spawn_worker(
         scale
     };
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
-
-    let gop = u32::from(config.fps).max(1);
-    let bitrate = format!("{}k", config.bitrate_kbps);
-    let maxrate = format!("{}k", config.bitrate_kbps.saturating_mul(3) / 2);
-    let bufsize = format!("{}k", config.bitrate_kbps);
-    match config.to {
-        VideoCodec::H265 => {
-            let x265_params = format!(
-                "repeat-headers=1:bframes=0:frame-threads=1:keyint={gop}:min-keyint=1:scenecut=0:rc-lookahead=0:log-level=error"
-            );
-            cmd.args([
-                "-c:v",
-                "libx265",
-                "-preset",
-                "ultrafast",
-                "-tune",
-                "zerolatency",
-                "-pix_fmt",
-                "yuv420p",
-                "-b:v",
-                &bitrate,
-                "-maxrate",
-                &maxrate,
-                "-bufsize",
-                &bufsize,
-                "-x265-params",
-                &x265_params,
-                "-flush_packets",
-                "1",
-                "-f",
-                "avi",
-                "pipe:1",
-            ]);
-        }
-        VideoCodec::H264 => {
-            cmd.args([
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-tune",
-                "zerolatency",
-                "-pix_fmt",
-                "yuv420p",
-                "-g",
-                &gop.to_string(),
-                "-keyint_min",
-                "1",
-                "-sc_threshold",
-                "0",
-                "-bf",
-                "0",
-                "-b:v",
-                &bitrate,
-                "-maxrate",
-                &maxrate,
-                "-bufsize",
-                &bufsize,
-                "-x264-params",
-                "repeat-headers=1:threads=1",
-                "-flush_packets",
-                "1",
-                "-f",
-                "avi",
-                "pipe:1",
-            ]);
-        }
-        VideoCodec::Jpeg => {
-            cmd.args([
-                "-strict",
-                "unofficial",
-                "-c:v",
-                "mjpeg",
-                // With a fixed quality the encoder otherwise uses frame threads, which hold
-                // a frame back.
-                "-threads",
-                "1",
-                "-pix_fmt",
-                "yuv420p",
-                "-color_range",
-                "pc",
-                "-q:v",
-                "6",
-                "-flush_packets",
-                "1",
-                "-f",
-                "mjpeg",
-                "pipe:1",
-            ]);
-        }
-    }
+    cmd.args(output_encoder_args(config));
 
     let stderr = if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
         Stdio::inherit()
@@ -984,6 +951,30 @@ pub fn synthetic_test_jpeg(width: u16, height: u16, shift: u8) -> Result<Vec<u8>
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn output_encoder_args_suppress_encoder_sei_and_muxer_metadata() {
+        for to in [VideoCodec::H265, VideoCodec::H264, VideoCodec::Jpeg] {
+            let args = output_encoder_args(TranscodeConfig {
+                from: VideoCodec::Jpeg,
+                to,
+                width: 640,
+                height: 480,
+                fps: 15,
+                bitrate_kbps: 800,
+                rotation: VideoRotation::Deg0,
+            });
+            assert!(args.windows(2).any(|w| w == ["-fflags", "+bitexact"]));
+            assert!(args.windows(2).any(|w| w == ["-flags:v", "+bitexact"]));
+            if to == VideoCodec::H265 {
+                let params = args
+                    .windows(2)
+                    .find_map(|w| (w[0] == "-x265-params").then_some(w[1].as_str()))
+                    .expect("missing -x265-params");
+                assert!(params.contains("no-info=1"), "missing no-info=1: {params}");
+            }
+        }
+    }
 
     #[test]
     fn negotiation_prefers_passthrough_before_transcoding() {

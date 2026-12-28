@@ -28,14 +28,25 @@ fn notification_key(account: &str, notification: &SessionReadNotification) -> Re
     ))
 }
 
-/// The request identity of one attempt at a boundary. It names the read-state
-/// version, so reading a chat again after it was marked unread is a new request
-/// even when the last message is the same.
-fn attempt_id(key: &str, version: &str) -> Result<String> {
-    Ok(format!(
-        "thread-read-notification:{:x}",
-        Sha256::digest(serde_json::to_vec(&(key, version))?)
-    ))
+/// Last millisecond timestamp issued for a wire read-session `ClientMsgId`.
+static LAST_READ_TIME_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Wire `StatusNotifyRequest.ClientMsgId` in the official `{peer}{timestamp}` form.
+/// Uses monotonic Unix milliseconds so repeated reads at the same boundary and
+/// second-precision unread marks (`thread_unread.rs`) never reuse an ID.
+fn read_client_message_id(peer: &str) -> String {
+    let now = chrono::Utc::now().timestamp_millis().max(1);
+    let last = LAST_READ_TIME_MS
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+            Some(now.max(last + 1))
+        })
+        .unwrap_or_default();
+    let stamp = now.max(last + 1).to_string();
+    if peer.len() + stamp.len() <= 256 {
+        format!("{peer}{stamp}")
+    } else {
+        stamp
+    }
 }
 
 /// The newest message a chat can be reported read through, if it has one.
@@ -212,7 +223,7 @@ impl Core {
             let through = crate::message_id(&latest.id)?;
             let mut notification = boundary_notification(&thread, &latest)?;
             let key = notification_key(&account, &notification)?;
-            notification.client_message_id = attempt_id(&key, &expected)?;
+            notification.client_message_id = read_client_message_id(&thread);
             let epoch = core.store.runtime(&account, "logout-epoch")?;
             drop(reader);
             let through_time = i64::from(notification.last_message_create_time);
@@ -618,5 +629,20 @@ mod tests {
                 |_, _| panic!("logged out before submission")
             )
             .is_err());
+    }
+
+    #[test]
+    fn wire_read_client_id_uses_peer_timestamp_format_and_stays_monotonic() {
+        let first = read_client_message_id("wxid_peer");
+        let second = read_client_message_id("wxid_peer");
+        assert!(first.starts_with("wxid_peer"));
+        assert!(!first.starts_with("thread-read-notification:"));
+        let ts1: i64 = first.strip_prefix("wxid_peer").unwrap().parse().unwrap();
+        let ts2: i64 = second.strip_prefix("wxid_peer").unwrap().parse().unwrap();
+        assert!(ts2 > ts1);
+        let long_peer = "p".repeat(250);
+        let bounded = read_client_message_id(&long_peer);
+        assert!(bounded.len() <= 256);
+        assert!(bounded.bytes().all(|b| b.is_ascii_digit()));
     }
 }

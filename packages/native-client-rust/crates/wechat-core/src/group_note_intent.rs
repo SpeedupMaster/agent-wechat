@@ -84,7 +84,10 @@ impl Core {
     ) -> Result<(SendReceipt, Option<u32>)> {
         let params = wechat_protocol::forward::AppMsgSendParams {
             destination: payload.thread_id.clone(),
-            client_id: payload.client_id.to_string(),
+            client_id: format!(
+                "{}_{}_{}",
+                payload.thread_id, payload.created_at, payload.client_id
+            ),
             created_at: payload.created_at,
             subtype: crate::group_notes::SUBTYPE.unsigned_abs(),
             content_xml: note.xml.clone(),

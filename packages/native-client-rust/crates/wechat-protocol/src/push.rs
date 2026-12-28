@@ -331,6 +331,10 @@ impl AsyncConnection {
         })
     }
 
+    pub(crate) fn session(&self) -> &AsyncSession {
+        &self.session
+    }
+
     async fn keepalive(&mut self) -> Result<()> {
         let now = self.clock.monotonic_ms();
         if should_send_keepalive(now, self.last_keepalive_ms, self.inbox.noop_sent_ms)? {
@@ -368,6 +372,7 @@ impl AsyncConnection {
                     .await?;
             }
         }
+        self.last_keepalive_ms = self.clock.monotonic_ms();
         let timeout_ms = u64::try_from(self.timeout.as_millis())
             .unwrap_or(u64::MAX)
             .max(1);
@@ -381,6 +386,7 @@ impl AsyncConnection {
                 .poll_application(remaining)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("Native longlink response timed out"))?;
+            self.last_keepalive_ms = self.clock.monotonic_ms();
             if reply.sequence != sequence {
                 self.inbox.observe(&reply)?;
                 continue;
@@ -445,6 +451,7 @@ impl AsyncConnection {
         self.session
             .send_application(command, sequence, payload)
             .await?;
+        self.last_keepalive_ms = self.clock.monotonic_ms();
         Ok(sequence)
     }
 
@@ -484,6 +491,7 @@ impl AsyncConnection {
             let Some(packet) = self.session.poll_application(remaining).await? else {
                 return Ok(None);
             };
+            self.last_keepalive_ms = self.clock.monotonic_ms();
             self.inbox.observe(&packet)?;
             if !self.inbox.pending.is_empty() {
                 return Ok(self.inbox.pending.pop_front());
@@ -1054,5 +1062,115 @@ mod tests {
             }]
         );
         assert!(notices[0].is_typing_ticket_notice());
+    }
+
+    #[tokio::test]
+    async fn keepalive_timer_resets_on_sent_and_received_application_traffic() {
+        use crate::{
+            mmtls,
+            transport::{AsyncByteStream, Clock, ReadOutcome, TransportFuture},
+        };
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            Mutex,
+        };
+
+        struct FakeClock(AtomicU64);
+        impl Clock for FakeClock {
+            fn monotonic_ms(&self) -> u64 {
+                self.0.load(Ordering::Acquire)
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000 + self.monotonic_ms())
+            }
+        }
+
+        struct ScriptedStream {
+            reads: VecDeque<Option<Vec<u8>>>,
+            writes: Arc<Mutex<Vec<Vec<u8>>>>,
+        }
+        impl AsyncByteStream for ScriptedStream {
+            fn read<'a>(
+                &'a mut self,
+                buf: &'a mut [u8],
+                _timeout: Duration,
+            ) -> TransportFuture<'a, Result<ReadOutcome>> {
+                let outcome = match self.reads.pop_front() {
+                    Some(Some(bytes)) => {
+                        buf[..bytes.len()].copy_from_slice(&bytes);
+                        ReadOutcome::Bytes(bytes.len())
+                    }
+                    _ => ReadOutcome::TimedOut,
+                };
+                Box::pin(async move { Ok(outcome) })
+            }
+            fn write_all<'a>(
+                &'a mut self,
+                buf: &'a [u8],
+                _timeout: Duration,
+            ) -> TransportFuture<'a, Result<()>> {
+                self.writes.lock().unwrap().push(buf.to_vec());
+                Box::pin(async { Ok(()) })
+            }
+            fn close<'a>(&'a mut self) -> TransportFuture<'a, Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let (key, iv) = (vec![0x11; 16], vec![0x22; 12]);
+        let notify = mmtls::pack_longlink(24, 0, &6u32.to_be_bytes()).unwrap();
+        let notify_record = mmtls::seal(0x17, &notify, &key, &iv, 5).unwrap();
+        let clock = Arc::new(FakeClock(AtomicU64::new(1_000)));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let stream = ScriptedStream {
+            reads: VecDeque::from([Some(notify_record), None, None]),
+            writes: writes.clone(),
+        };
+        let session = mmtls::tests::async_session_for_test(
+            Box::new(stream),
+            clock.clone(),
+            key.clone(),
+            iv.clone(),
+        );
+        let mut conn = AsyncConnection::from_session_for_test(session, clock.clone());
+
+        // Outgoing application packet at t=20s resets the idle timer.
+        clock.0.store(20_000, Ordering::Release);
+        conn.send_one_way_guarded(636, b"typing", || Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(writes.lock().unwrap().len(), 1);
+
+        // At t=40s (39s after open, 20s after last send), no NOOP is sent, and
+        // receiving a push packet resets the idle timer again to t=40s.
+        clock.0.store(40_000, Ordering::Release);
+        let received = conn.poll(Duration::from_secs(1)).await.unwrap();
+        assert_eq!(
+            received,
+            Some(Notification {
+                command: 24,
+                selector: 6
+            })
+        );
+        assert_eq!(writes.lock().unwrap().len(), 1);
+
+        // At t=60s (20s after last receive), still idle < 30s -> no NOOP.
+        clock.0.store(60_000, Ordering::Release);
+        assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
+        assert_eq!(writes.lock().unwrap().len(), 1);
+
+        // At t=70s (30s after last receive), true idle triggers NOOP.
+        clock.0.store(70_000, Ordering::Release);
+        assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
+        assert_eq!(writes.lock().unwrap().len(), 2);
+        let noop_wire = writes.lock().unwrap()[1].clone();
+        let noop_rec = mmtls::Record {
+            header: noop_wire[..5].try_into().unwrap(),
+            body: noop_wire[5..].to_vec(),
+        };
+        let noop_plain = mmtls::open(&noop_rec, &key, &iv, 4).unwrap();
+        let noop_pkt = mmtls::unpack_longlink(&noop_plain).unwrap();
+        assert_eq!(noop_pkt.command, NOOP);
+        assert_eq!(noop_pkt.sequence, NOOP_SEQUENCE);
     }
 }

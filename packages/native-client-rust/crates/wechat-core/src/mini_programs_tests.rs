@@ -170,6 +170,14 @@ async fn a_package_is_downloaded_with_the_released_checksum() {
     assert_eq!(fetched.len(), 1);
     assert_eq!(fetched[0].url.as_str(), LINK);
     assert_eq!(fetched[0].max_response_bytes, MAX_PACKAGE_BYTES);
+    assert!(fetched[0]
+        .headers
+        .iter()
+        .any(|(k, v)| k == "User-Agent" && v == "MicroMessenger Client"));
+    assert!(fetched[0]
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Accept" && v == "*/*"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

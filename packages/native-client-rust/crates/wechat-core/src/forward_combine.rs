@@ -76,11 +76,12 @@ pub(super) fn plan_combined_record(
         let record = payload;
         (String::new(), Some(PendingRecord { record, reuploads }))
     };
+    let step_seq = wechat_protocol::wire::client_message_id(op_id.as_bytes()).max(1);
     Ok(ForwardStepPlan {
         index: 0,
         kind: "combined_record".into(),
         source_message_ids: request.message_ids.clone(),
-        client_id: format!("fwd_{}_0", op_id.replace('-', "")),
+        client_id: format!("{}_{created_at}_{step_seq}", request.destination),
         payload: ForwardStepPayload::AppMsg {
             subtype: 19,
             wire_xml,

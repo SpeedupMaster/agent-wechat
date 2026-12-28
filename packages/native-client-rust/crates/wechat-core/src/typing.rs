@@ -27,7 +27,10 @@ use wechat_protocol::typing::{TypingStatus, TypingTicketSyncReply, TICKET_SYNC_S
 const MAX_THREAD_ID_BYTES: usize = 256;
 const MAX_CACHED_TICKETS: usize = 20_000;
 const MAX_TICKET_SYNC_PAGES: usize = 16;
+const MAX_TYPING_THROTTLE_ENTRIES: usize = 1024;
 const TICKET_MISS_REFRESH_COOLDOWN: Duration = Duration::from_secs(15);
+const TICKET_NOTICE_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+const TYPING_REPEAT_THROTTLE: Duration = Duration::from_secs(4);
 
 /// Indicator kind sent to a 1:1 personal contact.
 #[derive(
@@ -119,7 +122,9 @@ pub(crate) struct AccountTypingCache {
     synckey: u64,
     synced_once: bool,
     last_sync_at: Option<Instant>,
+    last_notice_refresh_at: Option<Instant>,
     tickets: HashMap<String, Vec<u8>>,
+    last_sent: HashMap<String, (TypingStatus, Instant)>,
 }
 
 impl AccountTypingCache {
@@ -129,7 +134,9 @@ impl AccountTypingCache {
             self.synckey = 0;
             self.synced_once = false;
             self.last_sync_at = None;
+            self.last_notice_refresh_at = None;
             self.tickets.clear();
+            self.last_sent.clear();
         }
     }
 
@@ -139,6 +146,55 @@ impl AccountTypingCache {
             || self
                 .last_sync_at
                 .is_none_or(|at| now.duration_since(at) >= TICKET_MISS_REFRESH_COOLDOWN)
+    }
+
+    /// Whether a ReliableNotify biz-7 notice should trigger an incremental
+    /// refresh at `now`. Accounts that have never synced tickets stay quiet so
+    /// idle connections perform no extra background RPCs, and rapid notice
+    /// bursts are coalesced within `TICKET_NOTICE_REFRESH_COOLDOWN`.
+    fn should_refresh_on_notice(&mut self, now: Instant) -> bool {
+        if !self.synced_once {
+            return false;
+        }
+        if self
+            .last_notice_refresh_at
+            .is_some_and(|at| now.duration_since(at) < TICKET_NOTICE_REFRESH_COOLDOWN)
+        {
+            return false;
+        }
+        self.last_notice_refresh_at = Some(now);
+        true
+    }
+
+    /// Coalesce repeated identical `Typing` or `Recording` frames to the same
+    /// peer within `< 4` seconds. Stop frames and mode switches always send.
+    fn is_throttled(&self, thread_id: &str, status: TypingStatus, now: Instant) -> bool {
+        if !matches!(status, TypingStatus::Typing | TypingStatus::Recording) {
+            return false;
+        }
+        self.last_sent
+            .get(thread_id)
+            .is_some_and(|(last_status, at)| {
+                *last_status == status && now.duration_since(*at) < TYPING_REPEAT_THROTTLE
+            })
+    }
+
+    fn record_sent(&mut self, thread_id: &str, status: TypingStatus, now: Instant) {
+        if matches!(status, TypingStatus::Typing | TypingStatus::Recording) {
+            if self.last_sent.len() >= MAX_TYPING_THROTTLE_ENTRIES
+                && !self.last_sent.contains_key(thread_id)
+            {
+                self.last_sent
+                    .retain(|_, (_, at)| now.duration_since(*at) < TYPING_REPEAT_THROTTLE);
+            }
+            if self.last_sent.contains_key(thread_id)
+                || self.last_sent.len() < MAX_TYPING_THROTTLE_ENTRIES
+            {
+                self.last_sent.insert(thread_id.to_owned(), (status, now));
+            }
+        } else {
+            self.last_sent.remove(thread_id);
+        }
     }
 
     fn apply_page(&mut self, reply: TypingTicketSyncReply) {
@@ -206,12 +262,48 @@ impl Core {
             .typing_caches
             .lock()
             .ok()
-            .and_then(|caches| caches.get(account).map(|entry| entry.synced_once))
+            .and_then(|mut caches| {
+                caches
+                    .get_mut(account)
+                    .map(|entry| entry.should_refresh_on_notice(Instant::now()))
+            })
             .unwrap_or(false);
         if !should_refresh {
             return Ok(());
         }
         self.sync_typing_tickets_fenced(account, fence, scene).await
+    }
+
+    fn typing_throttled(
+        &self,
+        account: &str,
+        thread_id: &str,
+        status: TypingStatus,
+        auth: &[u8; 32],
+    ) -> bool {
+        self.typing_caches
+            .lock()
+            .ok()
+            .and_then(|mut caches| {
+                let cache = caches.get_mut(account)?;
+                cache.reset_if_auth_changed(auth);
+                Some(cache.is_throttled(thread_id, status, Instant::now()))
+            })
+            .unwrap_or(false)
+    }
+
+    fn note_typing_sent(
+        &self,
+        account: &str,
+        thread_id: &str,
+        status: TypingStatus,
+        auth: &[u8; 32],
+    ) {
+        if let Ok(mut caches) = self.typing_caches.lock() {
+            let cache = caches.entry(account.to_owned()).or_default();
+            cache.reset_if_auth_changed(auth);
+            cache.record_sent(thread_id, status, Instant::now());
+        }
     }
 
     /// Send or clear a typing or voice-recording indicator for `thread_id`.
@@ -297,6 +389,9 @@ impl Core {
         };
 
         let wire_status = request.resolved_mode().wire_status(request.active);
+        if self.typing_throttled(account, thread_id, wire_status, &auth) {
+            return Ok(outcome(thread_id, &request, TypingDeliveryStatus::Sent));
+        }
         if is_simulator {
             let status = match self
                 .send_typing_simulator(account, wire_status, thread_id, ticket)
@@ -307,6 +402,9 @@ impl Core {
                 Err(error) if crate::runtime::authentication_required(&error) => return Err(error),
                 Err(_) => TypingDeliveryStatus::Disconnected,
             };
+            if status == TypingDeliveryStatus::Sent {
+                self.note_typing_sent(account, thread_id, wire_status, &auth);
+            }
             return Ok(outcome(thread_id, &request, status));
         }
 
@@ -337,6 +435,9 @@ impl Core {
                 TypingDeliveryStatus::Disconnected
             }
         };
+        if status == TypingDeliveryStatus::Sent {
+            self.note_typing_sent(account, thread_id, wire_status, &auth);
+        }
         Ok(outcome(thread_id, &request, status))
     }
 
@@ -579,6 +680,50 @@ mod tests {
         let almost = TICKET_MISS_REFRESH_COOLDOWN - Duration::from_millis(1);
         assert!(!cache.needs_sync(synced + almost));
         assert!(cache.needs_sync(synced + TICKET_MISS_REFRESH_COOLDOWN));
+    }
+
+    #[test]
+    fn repeated_identical_active_typing_frames_are_throttled_for_four_seconds() {
+        let mut cache = AccountTypingCache::default();
+        let start = Instant::now();
+        assert!(!cache.is_throttled("wxid_a", TypingStatus::Typing, start));
+        cache.record_sent("wxid_a", TypingStatus::Typing, start);
+
+        // Identical active status to the same peer within 4s is coalesced.
+        let within = start + TYPING_REPEAT_THROTTLE - Duration::from_millis(1);
+        assert!(cache.is_throttled("wxid_a", TypingStatus::Typing, within));
+        // Different peer, different mode, or explicit stop is never throttled.
+        assert!(!cache.is_throttled("wxid_b", TypingStatus::Typing, within));
+        assert!(!cache.is_throttled("wxid_a", TypingStatus::Recording, within));
+        assert!(!cache.is_throttled("wxid_a", TypingStatus::StopTyping, within));
+        // At 4s the refresh is allowed again.
+        assert!(!cache.is_throttled(
+            "wxid_a",
+            TypingStatus::Typing,
+            start + TYPING_REPEAT_THROTTLE
+        ));
+
+        // Recording a stop clears the throttle immediately so typing can restart.
+        cache.record_sent("wxid_a", TypingStatus::StopTyping, within);
+        assert!(!cache.is_throttled("wxid_a", TypingStatus::Typing, within));
+    }
+
+    #[test]
+    fn biz7_notice_refresh_skips_idle_accounts_and_coalesces_bursts() {
+        let mut cache = AccountTypingCache::default();
+        let start = Instant::now();
+        assert!(!cache.should_refresh_on_notice(start));
+        cache.apply_page(TypingTicketSyncReply {
+            continue_flag: 0,
+            synckey: 1,
+            reset: false,
+            items: Vec::new(),
+        });
+        assert!(cache.should_refresh_on_notice(start));
+        assert!(!cache.should_refresh_on_notice(
+            start + TICKET_NOTICE_REFRESH_COOLDOWN - Duration::from_millis(1)
+        ));
+        assert!(cache.should_refresh_on_notice(start + TICKET_NOTICE_REFRESH_COOLDOWN));
     }
 
     #[tokio::test]

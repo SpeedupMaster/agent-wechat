@@ -206,7 +206,18 @@ fn copy_video(
     let mut command = ffmpeg(source, true);
     command
         .args(STREAM_OPTIONS)
-        .args(["-c:v", "copy", "-bsf:v", "filter_units=remove_types=6"]);
+        .args([
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-flags:a",
+            "+bitexact",
+            "-c:v",
+            "copy",
+            "-bsf:v",
+            "filter_units=remove_types=6",
+        ]);
     if original.copy_audio {
         command.args(["-c:a", "copy"]);
     } else {
@@ -282,14 +293,33 @@ fn encode_video(
     }
     command
         .args(STREAM_OPTIONS)
-        .args(["-max_error_rate", "0.1", "-vf"])
+        .args([
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-flags:a",
+            "+bitexact",
+            "-max_error_rate",
+            "0.1",
+            "-vf",
+        ])
         // Full-range sources (yuvj420p or color_range=pc) keep their range
         // through the encoder on FFmpeg 7 and later unless the filter converts
         // it, and the result would fail the yuv420p check below.
         .arg(filter)
         .args(["-c:v", "libx264", "-preset", "fast", "-profile:v", "main"])
         // Level 3.1 ends at 1280x720. A 3:4 or square video needs more.
-        .args(["-level:v", "4.0", "-pix_fmt", "yuv420p", "-threads", "2"]);
+        .args([
+            "-level:v",
+            "4.0",
+            "-pix_fmt",
+            "yuv420p",
+            "-bsf:v",
+            "filter_units=remove_types=6",
+            "-threads",
+            "2",
+        ]);
     if tone_map.is_active() {
         command.args([
             "-color_range",

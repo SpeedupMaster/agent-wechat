@@ -17,6 +17,31 @@ use zeroize::Zeroizing;
 /// Maximum stderr bytes retained from the bundled hub for crash diagnostics.
 const STDERR_TAIL_LIMIT: usize = 16 * 1024;
 
+/// Environment variables stripped before spawning the bundled hub so caller
+/// overrides cannot redirect the desktop-owned hub's data folder or token.
+/// `AGENT_WECHAT_COMPUTER_NAME` and OS hostname variables are preserved so
+/// desktop installs report the machine's hostname rather than a static literal.
+const STRIPPED_HUB_ENV_VARS: &[&str] = &[
+    "AGENT_WECHAT_TOKEN",
+    "AGENT_WECHAT_TOKEN_FILE",
+    "AGENT_WECHAT_SERVER_CONFIG",
+    "AGENT_WECHAT_CONFIG",
+    "AGENT_WECHAT_DATA_DIR",
+];
+
+fn configure_hub_environment(command: &mut Command, binaries: &Path) -> Result<()> {
+    // Use only this package's media helpers before inherited system tools.
+    let mut paths = vec![binaries.to_owned()];
+    if let Some(path) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&path));
+    }
+    command.env("PATH", std::env::join_paths(paths)?);
+    for variable in STRIPPED_HUB_ENV_VARS {
+        command.env_remove(variable);
+    }
+    Ok(())
+}
+
 pub struct OwnedHub {
     pub child: Child,
     pub stderr_tail: tokio::task::JoinHandle<String>,
@@ -560,22 +585,7 @@ where
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // Use only this package's media helpers before inherited system tools.
-    let mut paths = vec![binaries.to_owned()];
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path));
-    }
-    command.env("PATH", std::env::join_paths(paths)?);
-    for variable in [
-        "AGENT_WECHAT_TOKEN",
-        "AGENT_WECHAT_TOKEN_FILE",
-        "AGENT_WECHAT_SERVER_CONFIG",
-        "AGENT_WECHAT_CONFIG",
-        "AGENT_WECHAT_DATA_DIR",
-        "AGENT_WECHAT_COMPUTER_NAME",
-    ] {
-        command.env_remove(variable);
-    }
+    configure_hub_environment(&mut command, binaries)?;
     if config.network_enabled {
         let (cert, private) = tls_files(&data)?;
         command

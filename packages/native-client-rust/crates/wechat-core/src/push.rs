@@ -1,4 +1,4 @@
-use super::clawbot_sync::{Retry, RETRY_AFTER};
+use super::clawbot_sync::{Retry, CAUGHT_UP, RETRY_AFTER};
 use super::openim_sync::OpenImTrigger;
 use super::*;
 use wechat_error::codes;
@@ -9,7 +9,101 @@ use wechat_protocol::wire::{Heartbeat, SyncBatch};
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
     Duration::from_secs((heartbeat.next_interval as u64).clamp(30, 180))
 }
+
+/// Apply bounded ±12.5% jitter to a timer duration using `random`.
+fn jitter_duration(base: Duration, random: u64) -> Duration {
+    let base_ms = u64::try_from(base.as_millis()).unwrap_or(u64::MAX);
+    let span = base_ms / 8;
+    if span == 0 {
+        return base;
+    }
+    let offset = random % (span.saturating_mul(2).saturating_add(1));
+    Duration::from_millis(base_ms.saturating_sub(span).saturating_add(offset))
+}
+
+const NATIVE_SEND_MIN_PACING_MS: u64 = 150;
+const NATIVE_SEND_MAX_PACING_MS: u64 = 350;
+
+fn native_send_pacing_interval() -> Duration {
+    let bytes = uuid::Uuid::new_v4();
+    let random = u64::from_le_bytes(bytes.as_bytes()[..8].try_into().expect("uuid bytes"));
+    let span = NATIVE_SEND_MAX_PACING_MS - NATIVE_SEND_MIN_PACING_MS + 1;
+    Duration::from_millis(NATIVE_SEND_MIN_PACING_MS + (random % span))
+}
+
 impl Core {
+    pub(super) async fn pace_native_outbound_send(&self, account: &str) {
+        if self.upstream.kind() != crate::upstream::UpstreamKind::Native {
+            return;
+        }
+        let wait = self
+            .last_outbound_send
+            .lock()
+            .ok()
+            .and_then(|times| times.get(account).copied())
+            .map(|last| native_send_pacing_interval().saturating_sub(last.elapsed()))
+            .unwrap_or(Duration::ZERO);
+        if !wait.is_zero() && !self.stopping.load(Ordering::Acquire) {
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    pub(super) fn note_native_outbound_send(&self, account: &str) {
+        if self.upstream.kind() != crate::upstream::UpstreamKind::Native {
+            return;
+        }
+        if let Ok(mut times) = self.last_outbound_send.lock() {
+            times.insert(account.to_owned(), Instant::now());
+        }
+    }
+
+    pub(super) fn clear_outbound_send_pacing(&self, account: &str) {
+        if let Ok(mut times) = self.last_outbound_send.lock() {
+            times.remove(account);
+        }
+    }
+
+    pub(super) fn reset_account_session_state(&self, account: &str) -> Result<()> {
+        self.clear_outbound_send_pacing(account);
+        self.clear_ephemeral_account_caches(account);
+        self.store.clear_runtime(account, "validated-generation")?;
+        self.store.clear_runtime(account, "history-caught-up")
+    }
+
+    pub(super) fn start_account_workers(self: &Arc<Self>, account: &str) -> Result<()> {
+        if self
+            .workers
+            .lock()
+            .map_err(|_| anyhow::anyhow!("worker manager unavailable"))?
+            .contains(account)
+        {
+            return Ok(());
+        }
+        self.ensure_official_profile_not_open(account)?;
+        if !self
+            .workers
+            .lock()
+            .map_err(|_| anyhow::anyhow!("worker manager unavailable"))?
+            .insert(account.to_owned())
+        {
+            return Ok(());
+        }
+        self.store.clear_runtime(account, "history-caught-up")?;
+        self.store.clear_runtime(account, CAUGHT_UP)?;
+        self.start_push_worker(account)?;
+        self.start_received_media_worker(account);
+        self.spawn_account_worker(account.to_owned());
+        Ok(())
+    }
+
+    fn push_jitter(&self, base: Duration) -> Duration {
+        if self.upstream.kind() != crate::upstream::UpstreamKind::Native {
+            return base;
+        }
+        let bytes = uuid::Uuid::new_v4();
+        let random = u64::from_le_bytes(bytes.as_bytes()[..8].try_into().expect("uuid bytes"));
+        jitter_duration(base, random)
+    }
     pub(super) fn push_connected(&self, account: &str) -> bool {
         self.push_health
             .lock()
@@ -93,6 +187,7 @@ impl Core {
                     let was_ready = ready.swap(false, Ordering::AcqRel);
                     if was_ready {
                         backoff = 1;
+                        let _ = core.store.clear_runtime(&account, "history-caught-up");
                     }
                     if let Err(error) = result {
                         if core.push_allowed(&account).unwrap_or(false) {
@@ -101,7 +196,7 @@ impl Core {
                                 &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"reconnecting","fallback":"heartbeat_polling","reason":if authentication_required(&error){"auth_required"}else{"connection_unavailable"}})));
                         }
                     }
-                    tokio::time::sleep(Duration::from_secs(backoff)).await;
+                    tokio::time::sleep(core.push_jitter(Duration::from_secs(backoff))).await;
                     backoff = (backoff * 2).min(60);
                 } else {
                     ready.store(false, Ordering::Release);
@@ -148,6 +243,9 @@ impl Core {
                 Ok((connection, heartbeat))
             })?;
             core.save_push_state(&owned, &state, &expected, &fence)?;
+            // A newly established push session must drain missed history as
+            // catch-up before later push notices are emitted as live events.
+            core.store.clear_runtime(&owned, "history-caught-up")?;
             Ok((connection, fence, heartbeat))
         })
         .await?;
@@ -193,7 +291,7 @@ impl Core {
             account,
             &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}})),
         )?;
-        let mut next_heartbeat = Instant::now() + heartbeat_interval(&heartbeat);
+        let mut next_heartbeat = Instant::now() + self.push_jitter(heartbeat_interval(&heartbeat));
         let _running = self.loop_running(crate::LoopKind::Push);
         loop {
             let _pass = self.loop_pass(crate::LoopKind::Push);
@@ -221,7 +319,7 @@ impl Core {
                     Ok((connection, beat))
                 })
                 .await?;
-                next_heartbeat = Instant::now() + heartbeat_interval(&result.1);
+                next_heartbeat = Instant::now() + self.push_jitter(heartbeat_interval(&result.1));
                 connection = self
                     .on_push_heartbeat(account, result.0, &fence, &result.1)
                     .await?;
@@ -450,8 +548,8 @@ impl Core {
         self.defer_moments_sync(account, moments);
         let projection = self.project_pending_with_yield(account, true, yield_writer)?;
         let _ = self.schedule_sticker_reconciliation(account);
-        // Only a worker start clears it, so a batch that found it set has
-        // nothing to write.
+        // Worker starts, disconnects and push reconnects clear it, so a batch
+        // that found it set has nothing to write.
         if !continuation && !caught_up {
             self.store.put_runtime(account, "history-caught-up", b"1")?;
             self.queue_contact_profile_backfill(account)?;
@@ -592,5 +690,36 @@ mod tests {
         assert!(core
             .save_push_state("one", &rotated, &expected, &fence)
             .is_err());
+    }
+    #[test]
+    fn push_jitter_stays_within_bounds_and_disconnect_clears_history_caught_up() {
+        assert_eq!(jitter_duration(Duration::ZERO, 42), Duration::ZERO);
+        let base = Duration::from_secs(60);
+        let min = jitter_duration(base, 0);
+        let max = jitter_duration(base, 15_000);
+        assert_eq!(min, Duration::from_millis(52_500));
+        assert_eq!(max, Duration::from_millis(67_500));
+        for sample in 0..64u64 {
+            let value = jitter_duration(base, sample.wrapping_mul(997));
+            assert!((min..=max).contains(&value), "{value:?}");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store.clone(), None).unwrap();
+        store.put_runtime("one", "history-caught-up", b"1").unwrap();
+        core.disconnect("one").unwrap();
+        assert!(store.runtime("one", "history-caught-up").unwrap().is_none());
+
+        for _ in 0..32 {
+            let pacing = native_send_pacing_interval();
+            assert!(
+                (Duration::from_millis(NATIVE_SEND_MIN_PACING_MS)
+                    ..=Duration::from_millis(NATIVE_SEND_MAX_PACING_MS))
+                    .contains(&pacing),
+                "{pacing:?}"
+            );
+        }
     }
 }

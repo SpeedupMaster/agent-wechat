@@ -478,7 +478,7 @@ async fn owner_readback_stop_pauses_and_resumes_without_reuploading() {
         let settled = core2.media_job("one", &job.id).unwrap();
         assert_eq!(settled.state, "accepted", "{point:?}: {settled:?}");
         assert_eq!(mock.uploads.load(Ordering::SeqCst), 0);
-        assert!(mock.downloads.load(Ordering::SeqCst) >= 2);
+        assert_eq!(mock.downloads.load(Ordering::SeqCst), 0);
         assert_eq!(mock.submit_calls.load(Ordering::SeqCst), 1);
     }
 }

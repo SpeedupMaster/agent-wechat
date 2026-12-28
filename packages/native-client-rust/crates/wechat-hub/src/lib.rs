@@ -365,8 +365,9 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
             core.configure_profile_format_key(&key[..])?;
         }
         core.configure_session_renewal(options.session_renewal)?;
-        if let Some(name) = &options.computer_name {
-            core.configure_computer_name(name)?;
+        match &options.computer_name {
+            Some(name) => core.configure_computer_name(name)?,
+            None => core.configure_computer_name(&Core::default_computer_name())?,
         }
         core.configure_allow_unsafe_protocol(options.allow_unsafe_protocol);
         let (listener, address, network) = if options.listen.port() == 0 {

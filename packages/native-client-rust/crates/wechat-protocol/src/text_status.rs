@@ -435,7 +435,7 @@ pub fn encode_mod_text_status_request(
     if !icon_label.is_empty() {
         topic_fields.push(p::bytes(17, icon_label.as_bytes()));
     }
-    topic_fields.push(p::bytes(28, b"en"));
+    topic_fields.push(p::bytes(28, b"zh_CN"));
     let topic_info = p::message(&topic_fields)?;
 
     let bg_id = input
@@ -444,7 +444,12 @@ pub fn encode_mod_text_status_request(
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
         .unwrap_or(DEFAULT_BACKGROUND_ID);
-    let default_client_id = format!("aw_{}", input.now_unix);
+    let default_client_id =
+        if !account.own_username.is_empty() && account.own_username.len() <= 100 {
+            format!("{}_{}", account.own_username, input.now_unix)
+        } else {
+            input.now_unix.to_string()
+        };
     let client_msg_id = input
         .client_msg_id
         .as_deref()

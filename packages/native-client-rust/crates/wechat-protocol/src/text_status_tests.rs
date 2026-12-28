@@ -236,13 +236,19 @@ fn publish_encoder_uses_f31_text_only_and_all_four_visibility_modes() {
                 existing_id: None,
                 background_id: None,
                 now_unix: 1_700_000_000,
-                client_msg_id: Some("aw_test_1".into()),
+                client_msg_id: None,
             },
         )
         .unwrap();
         let top = p::decode(&req).unwrap();
         let ext_b64 = opt_str(&top, 2).unwrap().unwrap();
         let ext = p::decode(&STANDARD.decode(ext_b64).unwrap()).unwrap();
+        let topic = p::decode(p::optional_data(&ext, 4).unwrap().unwrap()).unwrap();
+        assert_eq!(opt_str(&topic, 28).unwrap().as_deref(), Some("zh_CN"));
+        assert_eq!(
+            opt_str(&ext, 33).unwrap().as_deref(),
+            Some("wxid_test_1700000000")
+        );
         // Android 8.0.80 writes f31 text only and omits legacy f10 description.
         assert_eq!(opt_str(&ext, 10).unwrap(), None);
         assert_eq!(

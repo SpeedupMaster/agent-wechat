@@ -15,6 +15,7 @@ import {
   type NativeWeChatClient,
   type QuoteSendReference,
 } from "@agent-wechat/shared";
+import { waitInterBubbleDelay, type NativePacing } from "./native-pacing.ts";
 import { nativeOutboundDelivery, submitNativeText, type NativeOutboundDelivery } from "./native-send.ts";
 import type { ResolvedWeChatAccount } from "./types.ts";
 
@@ -507,6 +508,9 @@ type DeliverNativeMediaPayloadParams = {
   beforeAttachmentSend?: () => Promise<void>;
   beforeTextSend?: () => Promise<void>;
   onPartDelivered?: (delivery: NativeOutboundDelivery) => Promise<void> | void;
+  onTextDelivered?: () => void;
+  pacing?: NativePacing;
+  signal?: AbortSignal;
   mediaAccess?: OutboundMediaAccess;
 };
 
@@ -560,6 +564,7 @@ export async function deliverNativeMediaPayload(params: DeliverNativeMediaPayloa
       quoteMedia ? { ...options, quote: params.quote } : options,
     );
     if (hasText) {
+      await waitInterBubbleDelay(params.pacing, params.signal);
       await params.beforeTextSend?.();
       await submitNativeText(
         params.client,
@@ -569,6 +574,7 @@ export async function deliverNativeMediaPayload(params: DeliverNativeMediaPayloa
         params.textKey(),
         !quoteMedia && params.quote ? { quote: params.quote } : undefined,
       );
+      params.onTextDelivered?.();
     }
     return result;
   }
@@ -600,8 +606,10 @@ export async function deliverNativeMediaPayload(params: DeliverNativeMediaPayloa
         params.quote,
       );
       if (hasText) {
+        await waitInterBubbleDelay(params.pacing, params.signal);
         await params.beforeTextSend?.();
         await submitNativeText(params.client, accountId, params.threadId, params.text, params.textKey());
+        params.onTextDelivered?.();
       }
       return result;
     }
@@ -651,6 +659,9 @@ async function submitSequentialAttachments(input: {
   for (let index = 0; index < count; index++) {
     let delivered: NativeOutboundDelivery;
     try {
+      if (index > 0) {
+        await waitInterBubbleDelay(params.pacing, params.signal);
+      }
       const staged = await stage(index);
       const itemOptions = quoteFirst && index === 0 && params.quote ? { ...options, quote: params.quote } : options;
       delivered = await submitStagedNativeAttachment(
@@ -684,6 +695,7 @@ async function submitSequentialAttachments(input: {
   const first = deliveries[0];
   const anyUnknown = deliveries.some((part) => part.meta.outcome === "unknown");
   if (hasText) {
+    await waitInterBubbleDelay(params.pacing, params.signal);
     await params.beforeTextSend?.();
     await submitNativeText(
       params.client,
@@ -693,6 +705,7 @@ async function submitSequentialAttachments(input: {
       params.textKey(),
       quoteText && params.quote ? { quote: params.quote } : undefined,
     );
+    params.onTextDelivered?.();
   }
   return {
     ...first,

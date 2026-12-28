@@ -15,8 +15,9 @@ import { normalizeWeChatCommandBody, resolveWeChatIngress, resolveWeChatPolicyCo
 import { NATIVE_CATCH_UP_LIMIT, NATIVE_CATCH_UP_WINDOW_MS, type NativeConsumerState } from "./native-consumer-state.ts";
 import { invalidateNativePreparedInputs, nativeDispatchManifest, nativeSourceMessageSid, trackNativePreparedInput } from "./native-prepared-boundary.ts";
 import { nativeRecallInfo, type NativeRecallObservation } from "./native-recall-state.ts";
-import { createNativeReplyTyping, isOpenClawTypingDisabled } from "./native-typing.ts";
-import { deliverNativeReplyPayload } from "./outbound-media.ts";
+import { createNativeReplyTyping, isOpenClawTypingDisabled, type NativeReplyTyping } from "./native-typing.ts";
+import { resolveNativePacing, waitInterBubbleDelay, waitReplyTurnaround, type NativePacing } from "./native-pacing.ts";
+import { deliverNativeReplyPayload, type NativeReplyDeliveryPayload } from "./outbound-media.ts";
 import { nativePayloadMediaOptions } from "./outbound-options.ts";
 import { lostMediaReplyAttribution, quotedContentServerId, sameEmbeddedQuote } from "./native-quote.ts";
 import { sameNativeSummary } from "./native-summary.ts";
@@ -65,6 +66,8 @@ type NativeDispatchParams = {
   checkAccount?: () => void;
   onDelivered?: () => void;
   signal?: AbortSignal;
+  /** Optional injectable reply/bubble pacing controls (defaults to humanized production jitter). */
+  pacing?: NativePacing;
   /** The queued item's revision when the caller read it; defaults to the current one. */
   revision?: string;
 };
@@ -302,8 +305,66 @@ export async function dispatchNativeMessage(params: NativeDispatchParams): Promi
     return "needs_review";
   }
 }
+function createBufferedReplyDeliverer(input: {
+  client: NativeWeChatClient;
+  state: NativeConsumerState;
+  account: ResolvedWeChatAccount;
+  message: NativeMessage;
+  messageSid: string;
+  inputBody: string;
+  turnStartedAt: number;
+  replyTyping: NativeReplyTyping;
+  beforeSend: () => Promise<void>;
+  onDelivered?: () => void;
+  pacing?: NativePacing;
+  signal?: AbortSignal;
+}) {
+  let delivery = 0;
+  let deliveredBubbles = 0;
+  return async (payload: NativeReplyDeliveryPayload & { channelData?: Record<string, unknown> }) => {
+    input.signal?.throwIfAborted();
+    if (input.state.get(input.message.id)?.invalidatedByRecall) return;
+    const outboundText = typeof payload?.text === "string" ? payload.text : "";
+    const hasMedia = Boolean(payload?.mediaUrl || (Array.isArray(payload?.mediaUrls) && payload.mediaUrls.length > 0));
+    if (outboundText || hasMedia) {
+      if (deliveredBubbles === 0) {
+        await waitReplyTurnaround({
+          startedAt: input.turnStartedAt,
+          inboundTextLength: input.inputBody.length,
+          outboundTextLength: outboundText.length,
+          pacing: input.pacing,
+          signal: input.signal,
+        });
+      } else {
+        await waitInterBubbleDelay(input.pacing, input.signal);
+      }
+      input.signal?.throwIfAborted();
+      if (input.state.get(input.message.id)?.invalidatedByRecall) return;
+    }
+    const delivered = await deliverNativeReplyPayload({
+      client: input.client,
+      account: input.account,
+      threadId: input.message.threadId,
+      payload,
+      options: nativePayloadMediaOptions(payload),
+      nextKey: () => createHash("sha256").update(`${input.messageSid}\0${delivery++}`).digest("hex"),
+      beforeSend: input.beforeSend,
+      beforeAttachmentSend: (voice) => input.replyTyping.wrapAttachmentBeforeSend(input.beforeSend, voice),
+      onTextDelivered: () => input.replyTyping.markTextDelivered(),
+      pacing: input.pacing,
+      signal: input.signal,
+    });
+    if (delivered) {
+      deliveredBubbles += 1;
+      input.onDelivered?.();
+    }
+  };
+}
+
 async function dispatchNativeMessageInput(params: NativeDispatchParams, revision?: string): Promise<"ignored" | "completed" | "needs_review" | "pending"> {
   const { client, state, account, cfg, core } = params;
+  const pacing = resolveNativePacing(params.pacing);
+  const turnStartedAt = (pacing.now ?? Date.now)();
   const readPolicy = account.native?.readPolicy ?? "on_inbound";
   const custody = state.get(params.message.id);
   if (state.isRecalled(params.message)) {
@@ -475,10 +536,26 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
     accountId: account.native?.accountId ?? "",
     threadId: message.threadId,
     disabled: isOpenClawTypingDisabled(cfg, route.agentId),
+    now: pacing.now,
+    sleep: pacing.sleep,
+    signal: params.signal,
   });
   const beforeSend = () => recheck(admitted);
+  const deliver = createBufferedReplyDeliverer({
+    client,
+    state,
+    account,
+    message,
+    messageSid: dispatchManifest.messageSid,
+    inputBody,
+    turnStartedAt,
+    replyTyping,
+    beforeSend,
+    onDelivered: params.onDelivered,
+    pacing: params.pacing,
+    signal: params.signal,
+  });
   let failed = false;
-  let delivery = 0;
   try {
     await core.channel.reply.dispatchReplyWithBufferedBlockDispatcher({
       ctx,
@@ -487,21 +564,7 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
         ...prefixOptions,
         onReplyStart: replyTyping.onReplyStart,
         onCleanup: replyTyping.onCleanup,
-        deliver: async (payload: any) => {
-          params.signal?.throwIfAborted();
-          if (state.get(message.id)?.invalidatedByRecall) return;
-          const delivered = await deliverNativeReplyPayload({
-            client,
-            account,
-            threadId: message.threadId,
-            payload,
-            options: nativePayloadMediaOptions(payload),
-            nextKey: () => createHash("sha256").update(`${dispatchManifest.messageSid}\0${delivery++}`).digest("hex"),
-            beforeSend,
-            beforeAttachmentSend: (voice) => replyTyping.wrapAttachmentBeforeSend(beforeSend, voice),
-          });
-          if (delivered) params.onDelivered?.();
-        },
+        deliver,
         onError: () => {
           failed = true;
         },
@@ -595,6 +658,12 @@ export async function synchronizeNativeEvents(
     onResume?: (from: string, to: string) => void;
     /** At startup, messages already queued count toward the limit together with those caught up. */
     includeQueued?: boolean;
+    /**
+     * On mid-run reconnects (`includeQueued: false`), still count already-queued `"received"` items
+     * toward {@link NATIVE_CATCH_UP_LIMIT} without re-reading each stored message over HTTP so
+     * repeated reconnects cannot accumulate an unbounded backlog.
+     */
+    enforceQueueCap?: boolean;
   } = {},
 ): Promise<void> {
   const resume = async () => {
@@ -605,6 +674,14 @@ export async function synchronizeNativeEvents(
   const queued: Array<{ id: string; revision: string }> = [];
   // Trimmed before each acknowledgement, so a crash cannot leave more than the limit queued.
   const trim = () => {
+    let write = 0;
+    for (const entry of queued) {
+      const current = state.get(entry.id);
+      if (current?.revision === entry.revision && current.state === "received") {
+        queued[write++] = entry;
+      }
+    }
+    queued.length = write;
     state.skipped.limit += state.dropQueued(queued.splice(0, Math.max(0, queued.length - NATIVE_CATCH_UP_LIMIT)));
   };
   try {
@@ -636,6 +713,13 @@ export async function synchronizeNativeEvents(
         queued.push(entry);
       }
       state.dropQueued(unanswered);
+    } else if (options.enforceQueueCap) {
+      for (const item of state
+        .items()
+        .filter((value) => value.state === "received")
+        .sort((a, b) => (BigInt(a.cursor) < BigInt(b.cursor) ? -1 : BigInt(a.cursor) > BigInt(b.cursor) ? 1 : 0))) {
+        queued.push({ id: item.id, revision: item.revision });
+      }
     }
     trim();
     // A new consumer does not replay the daemon's whole event history.

@@ -156,7 +156,7 @@ impl Core {
         self.require_signed_in_for_status(account)?;
         let turn = self.lock_operation(account, "text_status").await?;
         let runtime_key = idempotency_runtime_key(idempotency_key);
-        let client_msg_id = format!("aw_{}", &sha256_hex(idempotency_key.as_bytes())[..24]);
+        let client_msg_id = sha256_hex(idempotency_key.as_bytes())[..32].to_owned();
 
         self.session_request(account, "text_status_publish", |fence| async move {
             let guard = self.lock_account(account).await?;

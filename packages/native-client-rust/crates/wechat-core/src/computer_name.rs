@@ -5,8 +5,22 @@ use anyhow::Result;
 use wechat_error::codes;
 
 impl Core {
-    /// Default device name reported to WeChat during login and session renewal.
-    pub const DEFAULT_COMPUTER_NAME: &str = "agent-wechat";
+    /// Fallback device name reported to WeChat when the host OS hostname is unavailable.
+    pub const DEFAULT_COMPUTER_NAME: &str = "Linux";
+
+    /// Resolve the default daemon computer name from the host OS hostname
+    /// (`HOSTNAME`, `COMPUTERNAME`, or `/etc/hostname` on Unix), normalized via
+    /// [`Self::check_computer_name`], falling back to [`Self::DEFAULT_COMPUTER_NAME`].
+    pub fn default_computer_name() -> String {
+        let hostname = std::env::var("HOSTNAME").ok();
+        let computername = std::env::var("COMPUTERNAME").ok();
+        let etc_hostname = read_etc_hostname();
+        resolve_default_computer_name(
+            hostname.as_deref(),
+            computername.as_deref(),
+            etc_hostname.as_deref(),
+        )
+    }
 
     /// Check and normalize a daemon computer name without a core: trimmed,
     /// non-empty, at most 100 UTF-8 bytes and free of control characters.
@@ -35,8 +49,39 @@ impl Core {
         self.computer_name
             .lock()
             .map(|name| name.clone())
-            .unwrap_or_else(|_| Self::DEFAULT_COMPUTER_NAME.into())
+            .unwrap_or_else(|_| Self::default_computer_name())
     }
+}
+
+fn read_etc_hostname() -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        let file = std::fs::File::open("/etc/hostname").ok()?;
+        let mut text = String::new();
+        file.take(256).read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+fn resolve_default_computer_name(
+    env_hostname: Option<&str>,
+    env_computername: Option<&str>,
+    etc_hostname: Option<&str>,
+) -> String {
+    for candidate in [env_hostname, env_computername, etc_hostname]
+        .into_iter()
+        .flatten()
+    {
+        if let Ok(checked) = Core::check_computer_name(candidate) {
+            return checked;
+        }
+    }
+    Core::DEFAULT_COMPUTER_NAME.to_owned()
 }
 
 #[cfg(test)]
@@ -252,6 +297,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn default_computer_name_prefers_valid_os_hostname_and_falls_back_to_linux() {
+        assert_eq!(Core::DEFAULT_COMPUTER_NAME, "Linux");
+        assert_eq!(
+            resolve_default_computer_name(
+                Some("  workstation-01  "),
+                Some("WINBOX"),
+                Some("etc-host\n"),
+            ),
+            "workstation-01"
+        );
+        assert_eq!(
+            resolve_default_computer_name(Some("   "), Some("WINBOX"), Some("etc-host\n")),
+            "WINBOX"
+        );
+        assert_eq!(
+            resolve_default_computer_name(None, Some("bad\0host"), Some("my-linux-pc\n")),
+            "my-linux-pc"
+        );
+        let too_long = "a".repeat(101);
+        assert_eq!(
+            resolve_default_computer_name(Some(&too_long), Some(""), Some("   \n")),
+            Core::DEFAULT_COMPUTER_NAME
+        );
+        assert_eq!(
+            resolve_default_computer_name(None, None, None),
+            Core::DEFAULT_COMPUTER_NAME
+        );
+        assert!(Core::check_computer_name(&Core::default_computer_name()).is_ok());
+    }
+
     #[tokio::test]
     async fn daemon_computer_name_governs_logins_and_renewals_and_ignores_request_override() {
         let dir = tempfile::tempdir().unwrap();
@@ -259,7 +335,7 @@ mod tests {
         store.create_account("one").unwrap();
         let upstream = Arc::new(RecordedNames::default());
         let core = Core::with_upstream(store, None, upstream.clone()).unwrap();
-        assert_eq!(core.computer_name(), "agent-wechat");
+        assert_eq!(core.computer_name(), Core::default_computer_name());
         core.configure_computer_name("  Office Linux Box  ")
             .unwrap();
         assert_eq!(core.computer_name(), "Office Linux Box");

@@ -263,7 +263,11 @@ impl Core {
             .send(HttpRequest {
                 method: HttpMethod::Get,
                 url,
-                headers: Vec::new(),
+                headers: vec![
+                    ("Accept".into(), "*/*".into()),
+                    ("Accept-Encoding".into(), "identity".into()),
+                    ("User-Agent".into(), "MicroMessenger Client".into()),
+                ],
                 body: Vec::new(),
                 timeout: DOWNLOAD_TIMEOUT,
                 max_response_bytes: MAX_PACKAGE_BYTES,

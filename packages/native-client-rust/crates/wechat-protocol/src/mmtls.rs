@@ -173,99 +173,13 @@ const SHORT_LINK_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 /// so calls take less risk of a stale ticket than other requests.
 const CALL_SHORT_LINK_MAX_REUSE: Duration = Duration::from_secs(15 * 60);
 
-struct CachedShortLink {
-    host: String,
-    session: ShortSession,
-    issued_ms: u64,
-    /// Wall-clock issue time, when the issuer had one.
-    issued_unix_ms: Option<u64>,
-}
-impl CachedShortLink {
-    fn reusable(&self, host: &str, now_ms: u64) -> bool {
-        let lifetime_ms = u64::from(self.session.ticket.lifetime)
-            .saturating_mul(1000)
-            .saturating_sub(SHORT_LINK_EXPIRY_MARGIN.as_millis() as u64)
-            .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
-        self.host == host && now_ms.saturating_sub(self.issued_ms) < lifetime_ms
-    }
-    /// Whether the ticket is younger than `max_age` on both clocks. A
-    /// monotonic clock may pause while the host sleeps, and a wall clock may be
-    /// set; a ticket from the future, or of unknown wall age, is not younger.
-    fn younger_than(&self, max_age: Duration, now_ms: u64, now_unix_ms: u64) -> bool {
-        let max_age_ms = max_age.as_millis() as u64;
-        let younger =
-            |now: u64, issued: u64| now.checked_sub(issued).is_some_and(|age| age < max_age_ms);
-        younger(now_ms, self.issued_ms)
-            && self
-                .issued_unix_ms
-                .is_some_and(|issued| younger(now_unix_ms, issued))
-    }
-}
-
-/// The short-link resumption ticket an account's owner reuses between
-/// requests. The long-link handshake issues an access PSK and ticket with a
-/// lifetime; short-link requests present it, so a new long-link handshake is
-/// only needed when no ticket is cached for the host, the cached one is near
-/// the end of its lifetime or too old for the request, or a short exchange that
-/// used it failed. Held only in memory and zeroized with the session when
-/// replaced.
-#[derive(Default)]
-pub(crate) struct ShortLinkCache {
-    entry: std::sync::Mutex<Option<CachedShortLink>>,
-}
-impl ShortLinkCache {
-    /// A clone of the cached ticket for `host` while it is still reusable.
-    pub(crate) fn get_at_ms(&self, host: &str, now_ms: u64) -> Option<ShortSession> {
-        let entry = self.entry.lock().ok()?;
-        let cached = entry.as_ref()?;
-        cached
-            .reusable(host, now_ms)
-            .then(|| cached.session.clone())
-    }
-    /// The cached ticket for `host` while it is fresh enough for a call request.
-    pub(crate) fn get_for_call(&self, host: &str, clock: &dyn Clock) -> Option<ShortSession> {
-        let now_ms = clock.monotonic_ms();
-        let now_unix_ms = clock.unix_time_ms().ok()?;
-        let entry = self.entry.lock().ok()?;
-        let cached = entry.as_ref()?;
-        (cached.reusable(host, now_ms)
-            && cached.younger_than(CALL_SHORT_LINK_MAX_REUSE, now_ms, now_unix_ms))
-        .then(|| cached.session.clone())
-    }
-    /// Remember the ticket a long-link handshake to `host` just issued.
-    pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
-        self.put_entry(
-            host,
-            session,
-            clock.monotonic_ms(),
-            clock.unix_time_ms().ok(),
-        );
-    }
-    /// Remember a ticket whose wall-clock issue time is unknown.
-    #[cfg(test)]
-    pub(crate) fn put_at_ms(&self, host: &str, session: ShortSession, issued_ms: u64) {
-        self.put_entry(host, session, issued_ms, None);
-    }
-    fn put_entry(
-        &self,
-        host: &str,
-        session: ShortSession,
-        issued_ms: u64,
-        issued_unix_ms: Option<u64>,
-    ) {
-        if let Ok(mut entry) = self.entry.lock() {
-            *entry = Some(CachedShortLink {
-                host: host.to_string(),
-                session,
-                issued_ms,
-                issued_unix_ms,
-            });
-        }
-    }
-    /// Forget the cached ticket so the next request performs a handshake.
-    pub(crate) fn invalidate(&self) {
-        if let Ok(mut entry) = self.entry.lock() {
-            *entry = None;
+#[derive(Clone, Default)]
+struct ZeroizingTickets(Vec<Ticket>);
+impl Drop for ZeroizingTickets {
+    fn drop(&mut self) {
+        for ticket in &mut self.0 {
+            ticket.opaque.zeroize();
+            ticket.nonce.zeroize();
         }
     }
 }
@@ -274,6 +188,7 @@ impl ShortLinkCache {
 /// session, driven by [`AsyncSession`].
 struct SessionCore {
     short: ShortSession,
+    tickets: ZeroizingTickets,
     certificate_region: u32,
     certificate_version: u32,
     traffic: Traffic,
@@ -343,7 +258,7 @@ struct HandshakeVerify {
     handshake: Traffic,
     transcript: Vec<u8>,
     access_psk: Option<Vec<u8>>,
-    ticket: Option<Ticket>,
+    tickets: ZeroizingTickets,
 }
 
 impl Drop for HandshakeVerify {
@@ -352,16 +267,13 @@ impl Drop for HandshakeVerify {
         if let Some(psk) = &mut self.access_psk {
             psk.zeroize();
         }
-        if let Some(ticket) = &mut self.ticket {
-            ticket.opaque.zeroize();
-            ticket.nonce.zeroize();
-        }
     }
 }
 
 struct HandshakeEstablished {
     server: ServerHello,
     short: ShortSession,
+    tickets: ZeroizingTickets,
     application: Traffic,
 }
 
@@ -421,7 +333,7 @@ impl HandshakeClient {
             handshake,
             transcript,
             access_psk: None,
-            ticket: None,
+            tickets: ZeroizingTickets::default(),
         })
     }
 }
@@ -476,7 +388,7 @@ impl HandshakeVerify {
         )?;
         self.transcript.extend(ticket_body);
         self.access_psk = Some(access_psk);
-        self.ticket = Some(tickets[0].clone());
+        self.tickets = ZeroizingTickets(tickets);
         Ok(())
     }
 
@@ -536,9 +448,11 @@ impl HandshakeVerify {
             .access_psk
             .take()
             .ok_or_else(|| anyhow::anyhow!("Missing MMTLS access PSK"))?;
-        let ticket = self
-            .ticket
-            .take()
+        let tickets = std::mem::take(&mut self.tickets);
+        let ticket = tickets
+            .0
+            .first()
+            .cloned()
             .ok_or_else(|| anyhow::anyhow!("Missing MMTLS shortlink ticket"))?;
         let established = HandshakeEstablished {
             server: ServerHello {
@@ -548,6 +462,7 @@ impl HandshakeVerify {
                 version: self.server.version,
             },
             short: ShortSession { access_psk, ticket },
+            tickets,
             application,
         };
         Ok((established, client_finish_wire, noop_wire))
@@ -572,6 +487,7 @@ impl HandshakeEstablished {
         );
         Ok(SessionCore {
             short: self.short,
+            tickets: self.tickets,
             certificate_region: self.server.region,
             certificate_version: self.server.version,
             traffic: self.application,
@@ -1025,7 +941,7 @@ mod short;
 #[cfg(test)]
 use short::prepare_short_exchange_at;
 pub use short::short_exchange_async;
-pub(crate) use short::short_exchange_raw_async;
+pub(crate) use short::{short_exchange_raw_async, ShortLinkCache};
 
 fn early_hello_at(ticket: &Ticket, now: u32) -> Result<(Vec<u8>, Vec<u8>)> {
     ensure!(
@@ -1539,6 +1455,7 @@ pub(crate) mod tests {
             certificate_region: 1,
             certificate_version: 5,
             core: SessionCore {
+                tickets: ZeroizingTickets(vec![short.ticket.clone()]),
                 short,
                 certificate_region: 1,
                 certificate_version: 5,

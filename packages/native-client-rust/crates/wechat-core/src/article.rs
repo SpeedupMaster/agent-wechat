@@ -20,6 +20,7 @@ use wechat_protocol::webview_a8key::{
     webview_user_agent, WebA8KeyRequest, WebA8KeyResponse, WebReplyInvalid, SCENE_CHAT,
     SCENE_FAVORITES, SCENE_MOMENTS,
 };
+use zeroize::Zeroize;
 
 /// The only host articles are read from.
 const ARTICLE_HOST: &str = "mp.weixin.qq.com";
@@ -40,6 +41,24 @@ const OWN_HEADERS: [&str; 5] = [
     "content-length",
     "transfer-encoding",
 ];
+/// Standard XWEB/Chromium document navigation headers sent for article fetches.
+const DOCUMENT_HEADERS: [(&str, &str); 7] = [
+    (
+        "Accept",
+        concat!(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,",
+            "image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        ),
+    ),
+    ("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"),
+    ("Upgrade-Insecure-Requests", "1"),
+    ("Sec-Fetch-Site", "none"),
+    ("Sec-Fetch-Mode", "navigate"),
+    ("Sec-Fetch-User", "?1"),
+    ("Sec-Fetch-Dest", "document"),
+];
+const MAX_REDIRECT_COOKIES: usize = 64;
+const MAX_COOKIE_HEADER_BYTES: usize = 8192;
 
 /// Factual reason an Official Account article read failed with `article_unavailable`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -255,7 +274,144 @@ struct PageGrant {
 struct Page {
     status: u16,
     location: Option<String>,
+    set_cookies: Vec<String>,
     body: Vec<u8>,
+}
+
+struct RedirectCookie {
+    name: String,
+    value: String,
+    path: String,
+}
+
+impl Drop for RedirectCookie {
+    fn drop(&mut self) {
+        self.name.zeroize();
+        self.value.zeroize();
+    }
+}
+
+/// Ephemeral cookie jar carrying `Set-Cookie` headers across same-site redirect
+/// hops within a single article fetch. Zeroized when dropped and never persisted.
+#[derive(Default)]
+struct RedirectCookieJar {
+    cookies: Vec<RedirectCookie>,
+}
+
+impl RedirectCookieJar {
+    fn record(&mut self, request_url: &Url, set_cookies: &[String]) {
+        for raw in set_cookies {
+            self.record_one(request_url, raw);
+        }
+    }
+
+    fn record_one(&mut self, request_url: &Url, raw: &str) {
+        let mut parts = raw.split(';');
+        let Some(pair) = parts.next() else {
+            return;
+        };
+        let Some((name, value)) = pair.split_once('=') else {
+            return;
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty()
+            || name.bytes().any(|b| b <= 0x20 || b >= 0x7f || b == b';')
+            || value.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
+            return;
+        }
+        let mut path = default_cookie_path(request_url.path());
+        let mut remove = false;
+        for attr in parts {
+            let attr = attr.trim();
+            let Some((attr_name, attr_value)) = attr.split_once('=') else {
+                continue;
+            };
+            let attr_value = attr_value.trim();
+            if attr_name.eq_ignore_ascii_case("domain") {
+                if !same_site_cookie_domain(attr_value) {
+                    return;
+                }
+            } else if attr_name.eq_ignore_ascii_case("path") {
+                if attr_value.starts_with('/') {
+                    path = attr_value.to_owned();
+                }
+            } else if attr_name.eq_ignore_ascii_case("max-age")
+                && attr_value.parse::<i64>().is_ok_and(|seconds| seconds <= 0)
+            {
+                remove = true;
+            }
+        }
+        if let Some(pos) = self
+            .cookies
+            .iter()
+            .position(|cookie| cookie.name == name && cookie.path == path)
+        {
+            if remove {
+                self.cookies.remove(pos);
+            } else {
+                self.cookies[pos].value.zeroize();
+                self.cookies[pos].value = value.to_owned();
+            }
+            return;
+        }
+        if remove || self.cookies.len() >= MAX_REDIRECT_COOKIES {
+            return;
+        }
+        self.cookies.push(RedirectCookie {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            path,
+        });
+    }
+
+    fn header_for(&self, url: &Url) -> Option<String> {
+        let req_path = url.path();
+        let mut out = String::new();
+        for cookie in &self.cookies {
+            if !cookie_path_matches(&cookie.path, req_path) {
+                continue;
+            }
+            let addition =
+                cookie.name.len() + 1 + cookie.value.len() + if out.is_empty() { 0 } else { 2 };
+            if out.len() + addition > MAX_COOKIE_HEADER_BYTES {
+                break;
+            }
+            if !out.is_empty() {
+                out.push_str("; ");
+            }
+            out.push_str(&cookie.name);
+            out.push('=');
+            out.push_str(&cookie.value);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+}
+
+fn same_site_cookie_domain(raw: &str) -> bool {
+    let domain = raw.trim_start_matches('.').to_ascii_lowercase();
+    matches!(domain.as_str(), ARTICLE_HOST | "weixin.qq.com" | "qq.com")
+}
+
+fn default_cookie_path(req_path: &str) -> String {
+    if !req_path.starts_with('/') {
+        return "/".to_owned();
+    }
+    match req_path.rfind('/') {
+        Some(0) | None => "/".to_owned(),
+        Some(pos) => req_path[..pos].to_owned(),
+    }
+}
+
+fn cookie_path_matches(cookie_path: &str, req_path: &str) -> bool {
+    if cookie_path == "/" || req_path == cookie_path {
+        return true;
+    }
+    if !req_path.starts_with(cookie_path) {
+        return false;
+    }
+    cookie_path.ends_with('/') || req_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
 }
 
 impl Core {
@@ -335,6 +491,7 @@ impl Core {
         operation: &'static str,
     ) -> Result<MessageArticle> {
         let mut target = article_address(&link)?;
+        let mut cookies = RedirectCookieJar::default();
         for _ in 0..MAX_HOPS {
             let grant = self
                 .authorize_page(account, &target, scene, operation)
@@ -351,7 +508,7 @@ impl Core {
                     ArticleUnavailableReason::AuthorizationInvalid,
                 ));
             }
-            let page = self.fetch_page(account, &page_url, grant).await?;
+            let page = self.fetch_page(account, &page_url, grant, &cookies).await?;
             match page.status {
                 200 => {
                     // Parsing needs no account resource, so it runs outside `read`, which can
@@ -373,6 +530,7 @@ impl Core {
                     return Ok(message_article(link, article));
                 }
                 301 | 302 | 303 | 307 | 308 => {
+                    cookies.record(&page_url, &page.set_cookies);
                     target = redirect_target(&page_url, page.location.as_deref())?;
                 }
                 status => return Err(anyhow::Error::new(ArticleUnavailable::http_status(status))),
@@ -494,18 +652,42 @@ impl Core {
         account: &str,
         url: &Url,
         grant: PageGrant,
+        cookies: &RedirectCookieJar,
     ) -> Result<Page> {
         let _permit = self.download_permit(account).await?;
         let http = crate::upstream::public_media_http(&*self.upstream)?;
         let mut headers = vec![("User-Agent".to_owned(), grant.user_agent)];
-        headers.extend(
-            grant
-                .reply
-                .http_headers
-                .into_iter()
-                .filter(|header| !OWN_HEADERS.contains(&header.name.to_ascii_lowercase().as_str()))
-                .map(|header| (header.name, header.value)),
-        );
+        let mut extra_headers = Vec::new();
+        let mut cookie_parts = Vec::new();
+        for header in grant.reply.http_headers {
+            let lower = header.name.to_ascii_lowercase();
+            if OWN_HEADERS.contains(&lower.as_str()) {
+                continue;
+            }
+            if lower == "cookie" {
+                let trimmed = header.value.trim();
+                if !trimmed.is_empty() {
+                    cookie_parts.push(trimmed.to_owned());
+                }
+                continue;
+            }
+            extra_headers.push((header.name, header.value));
+        }
+        for (name, value) in DOCUMENT_HEADERS {
+            if !extra_headers
+                .iter()
+                .any(|(existing, _)| existing.eq_ignore_ascii_case(name))
+            {
+                headers.push((name.to_owned(), value.to_owned()));
+            }
+        }
+        headers.extend(extra_headers);
+        if let Some(jar_header) = cookies.header_for(url) {
+            cookie_parts.push(jar_header);
+        }
+        if !cookie_parts.is_empty() {
+            headers.push(("Cookie".to_owned(), cookie_parts.join("; ")));
+        }
         let response = http
             .send(HttpRequest {
                 method: HttpMethod::Get,
@@ -534,6 +716,11 @@ impl Core {
         Ok(Page {
             status: response.status,
             location: response.header("location").map(str::to_owned),
+            set_cookies: response
+                .header_values("set-cookie")
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             body: response.body,
         })
     }

@@ -24,6 +24,7 @@ async fn fetch_tp_cipher_range(
             method: HttpMethod::Get,
             url: url.clone(),
             headers: vec![
+                ("Accept".into(), "*/*".into()),
                 ("Accept-Encoding".into(), "identity".into()),
                 ("User-Agent".into(), TP_USER_AGENT.into()),
                 ("authkey".into(), auth_key.to_owned()),

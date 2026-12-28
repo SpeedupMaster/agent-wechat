@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { NativeMessage, NativeWeChatClient } from "@agent-wechat/shared";
 import { NativeConsumerState } from "./native-consumer-state.ts";
+import { DISABLED_NATIVE_PACING } from "./native-pacing.ts";
 import { resolveWeChatAccount, type WeChatNativeConfig } from "./types.ts";
 
 export function fixture(t: any, options: { group?: boolean; mention?: boolean; origin?: string; readPolicy?: WeChatNativeConfig["readPolicy"] } = {}) {
@@ -89,5 +90,17 @@ export function fixture(t: any, options: { group?: boolean; mention?: boolean; o
       sourceGeneration: "g",
     }),
   } as unknown as NativeWeChatClient;
-  return { cfg, account, state, message, core, client, runs, store, add, createPipeline: (() => ({ onModelSelected: () => {} })) as any };
+  return {
+    cfg,
+    account,
+    state,
+    message,
+    core,
+    client,
+    runs,
+    store,
+    add,
+    pacing: DISABLED_NATIVE_PACING,
+    createPipeline: (() => ({ onModelSelected: () => {} })) as any,
+  };
 }
