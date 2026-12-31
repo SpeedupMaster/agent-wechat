@@ -2612,19 +2612,14 @@ impl Core {
             self.save_state(account, &state)?;
         }
         match plan.request.kind {
-            MediaKind::File => self.upload_send_file(
-                job,
-                permit.as_deref_mut(),
-                &mut plan,
-                &*cdn,
-                modern_file,
-                &mut state,
-            )?,
+            MediaKind::File => {
+                self.upload_send_file(job, permit, &mut plan, &*cdn, modern_file, &mut state)?
+            }
             MediaKind::Image => {
-                self.upload_send_image(job, permit.as_deref_mut(), &mut plan, &*cdn, &mut state)?
+                self.upload_send_image(job, permit, &mut plan, &*cdn, &mut state)?
             }
             MediaKind::Video => {
-                self.upload_send_video(job, permit.as_deref_mut(), &mut plan, &*cdn, &mut state)?
+                self.upload_send_video(job, permit, &mut plan, &*cdn, &mut state)?
             }
             _ => bail!(codes::UNSUPPORTED_MEDIA_SEND),
         }

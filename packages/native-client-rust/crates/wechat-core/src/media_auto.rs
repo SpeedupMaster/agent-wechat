@@ -90,7 +90,7 @@ impl Core {
         wire_created_at: i64,
     ) -> bool {
         let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
-        let now_unix = i64::try_from(wechat_store::unix_seconds()).unwrap_or(i64::MAX);
+        let now_unix = wechat_store::unix_seconds();
         allow_auto_download_for_origin(native, origin, wire_created_at, now_unix)
     }
 
