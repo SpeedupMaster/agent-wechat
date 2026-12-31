@@ -1974,7 +1974,8 @@ impl Core {
                     None,
                 )?,
                 Ok(result) if !result.accepted => {
-                    core.outbound_governor.record_send_service_code(&account, result.service_code);
+                    core.outbound_governor
+                        .record_send_service_code(&account, Some(result.service_code));
                     core.store.reject_send(&account, &id, result.service_code)?
                 }
                 Err(_) if admission_revoked.load(Ordering::Acquire) => core.store.update_send(

@@ -27,7 +27,7 @@ pub(crate) mod plain;
 #[path = "media_readback.rs"]
 mod readback;
 use plain::{OwnedPayload, Payload, PlainFile};
-use readback::{read_back_uploaded_file, Readback};
+use readback::read_back_uploaded_file;
 #[path = "media_chat_history.rs"]
 mod chat_history_items;
 #[path = "media_content.rs"]
