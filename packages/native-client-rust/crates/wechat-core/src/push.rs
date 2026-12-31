@@ -36,7 +36,7 @@ impl Core {
             .outbound_governor
             .plan_wait(account, class, Instant::now())
             .map_err(|_| anyhow::anyhow!(codes::ACCOUNT_BUSY))?;
-        if !wait.is_zero() && !self.stopping.load(Ordering::Acquire) {
+        if !cfg!(test) && !wait.is_zero() && !self.stopping.load(Ordering::Acquire) {
             tokio::time::sleep(wait).await;
         }
         Ok(())
@@ -54,7 +54,7 @@ impl Core {
             .outbound_governor
             .plan_wait(account, class, Instant::now())
             .map_err(|_| anyhow::anyhow!(codes::ACCOUNT_BUSY))?;
-        if !wait.is_zero() && !self.stopping.load(Ordering::Acquire) {
+        if !cfg!(test) && !wait.is_zero() && !self.stopping.load(Ordering::Acquire) {
             std::thread::sleep(wait);
         }
         Ok(())

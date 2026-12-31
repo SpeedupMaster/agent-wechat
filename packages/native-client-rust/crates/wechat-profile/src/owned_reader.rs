@@ -190,8 +190,9 @@ impl OwnedReaderCache {
                 {
                     return Err(ProfileError::ResourceLimit);
                 }
-                // SHM changes as readers attach; it is not settled content.
-                if suffix != "-shm" {
+                // SHM and empty 0-byte WAL files materialize as readers attach
+                // to a quiescent WAL database; neither carries settled content.
+                if suffix != "-shm" && !(suffix == "-wal" && stat.len() == 0) {
                     stamp.update(suffix.as_bytes());
                     stamp.update(stat.len().to_le_bytes());
                     stamp.update(
@@ -460,6 +461,17 @@ mod tests {
             .unwrap()
             .execute("UPDATE sample SET value=2", [])
             .is_err());
+    }
+
+    #[test]
+    fn quiescent_wal_database_keeps_stable_generation_across_first_reader_attach() {
+        let (_temp, location, writer) = fixture();
+        drop(writer);
+        let mut cache = OwnedReaderCache::default();
+        let first = read(&mut cache, &location);
+        let second = read(&mut cache, &location);
+        assert_eq!(first.generation(), second.generation());
+        assert_eq!(value(&first), 1);
     }
 
     #[test]
