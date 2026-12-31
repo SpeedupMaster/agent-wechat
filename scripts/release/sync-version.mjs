@@ -19,19 +19,6 @@ export async function syncVersions(root = process.cwd(), { runCargo = (args) => 
   const crateVersion = await readCrateVersion({ root });
   await syncCrateVersions(root, crateVersion);
   runCargo(["update", "--workspace", "--manifest-path", path]);
-  // Desktop follows the native release train while remaining a separate package.
-  const desktopPackage = join(root, "packages/desktop/package.json");
-  const desktop = JSON.parse(await readFile(desktopPackage, "utf8"));
-  desktop.version = version;
-  await writeFile(desktopPackage, JSON.stringify(desktop, null, 2) + "\n");
-  const desktopConfig = join(root, "packages/desktop/src-tauri/tauri.conf.json");
-  const config = JSON.parse(await readFile(desktopConfig, "utf8"));
-  config.version = version;
-  await writeFile(desktopConfig, JSON.stringify(config, null, 2) + "\n");
-  const manifest = join(root, "packages/desktop/src-tauri/Cargo.toml");
-  const content = await readFile(manifest, "utf8");
-  await writeFile(manifest, content.replace(/(\[package\][\s\S]*?\nversion\s*=\s*")[^"]+("\s*\n)/, `$1${version}$2`));
-  runCargo(["update", "--workspace", "--manifest-path", manifest]);
   return { applicationVersion: version, crateVersion };
 }
 

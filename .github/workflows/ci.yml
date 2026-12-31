@@ -22,8 +22,6 @@ on:
       - '.github/workflows/native-dist-linux.yml'
       - '.github/workflows/native-dist-windows.yml'
       - '.github/workflows/native-dist-macos.yml'
-      - '.github/workflows/openclaw-smoke.yml'
-      - '.github/workflows/desktop.yml'
       - '.github/workflows/prune-refs.yml'
       - '.github/workflows/ui-screenshots.yml'
       - '.github/workflows/visual-approval.yml'
@@ -73,8 +71,6 @@ jobs:
               - 'scripts/release/image*'
               - '.github/workflows/ci.yml'
               - '.github/workflows/native-*.yml'
-              - '.github/workflows/openclaw-smoke.yml'
-              - '.github/workflows/desktop.yml'
               - '.github/workflows/prune-refs.yml'
               - '.github/workflows/ui-screenshots.yml'
               - '.github/workflows/visual-approval.yml'
@@ -101,14 +97,12 @@ jobs:
               - 'scripts/ci/install-npm.sh'
               - 'scripts/release/verify-publisher*.mjs'
             ts:
-              - 'packages/desktop/**'
               - 'packages/cli/**'
               - 'packages/shared/**'
               # The SDK route parity test reads the route listing.
               - 'interfaces/http/routes.txt'
               - 'packages/client-ui/**'
               - 'scripts/i18n/**'
-              - 'packages/openclaw-extension/**'
               - '.node-version'
               - 'pnpm-lock.yaml'
               - 'package.json'
@@ -118,8 +112,6 @@ jobs:
               - '.github/workflows/native-dist-linux.yml'
               - '.github/workflows/native-dist-windows.yml'
               - '.github/workflows/native-dist-macos.yml'
-              - '.github/workflows/openclaw-smoke.yml'
-              - '.github/workflows/desktop.yml'
             docs:
               - 'docs/**'
               # Generated reference pages read these.

@@ -55,11 +55,6 @@ wx status
 `wx status` shows the server's health and identity. If the server uses a private certificate, add `--ca-cert-file /path/to/certificate.pem` to a command to trust it for that run.
 
 </TabItem>
-<TabItem label="OpenClaw">
-
-Use [external mode](/start/openclaw-modes/): the Gateway connects to a daemon you run yourself. Set `native.mode` to `external` and `native.endpoint` to the daemon's `https://` address. Pass the token as a secret reference in `native.token`, for example an environment variable. The token needs `read`, `media`, `send` and `login`, plus `read-state` unless `readPolicy` is `never`. See [OpenClaw settings](/reference/configuration/#openclaw).
-
-</TabItem>
 </Tabs>
 
 ## 3. Check it works
@@ -75,5 +70,4 @@ You should see the accounts your token can use. If you get a connection error, c
 - **Scope each token.** Give a client only the accounts and scopes it uses. Revoke one with `wx tokens revoke TOKEN_ID`.
 - **Don't expose the port publicly.** Keep the daemon bound to localhost or your tailnet, and don't forward its port on a router or cloud firewall.
 - **A token isn't a WeChat login.** Revoking it doesn't log the account out.
-- **The desktop app keeps its keys in your system keyring.** A separately installed CLI doesn't read them, and `wx tokens create` needs the owner token. For a hub hosted by the desktop app, use **Settings → Export key for CLI** ([Desktop app](/start/desktop/#connect-wx-to-the-app)), and turn on **HTTPS access for other devices** in the app's Settings to reach it from other machines.
 </Aside>

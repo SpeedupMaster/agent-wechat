@@ -5,15 +5,14 @@ import { renderSoftRippleDialSamples } from "./dialing-tone.ts";
  * - `"incoming"`: matches `AgentWechatSoftRing.wav` (MarimbaDouble motif: E5-A5,
  *   pause, E5-A5-C#6, wooden marimba harmonics, 3.0 s seamless loop, peak -12.5 dBFS).
  * - `"dialing"`: Soft Ripple motif (G4 lifting into quiet D5 bell echo, 4.0 s
- *   seamless loop, -22.0 dBFS 300 ms RMS; matches the reference rendering in
- *   `packages/desktop/src-tauri/sounds/AgentWechatSoftDial.wav`).
+ *   seamless loop, -22.0 dBFS 300 ms RMS).
  *
  * Only one `AudioBufferSourceNode` is ever active at a time so incoming ringtone
  * and outgoing dialing tone can never overlap.
  */
 
 export const RINGTONE_LOOP_SECONDS = 3.0;
-const TARGET_PEAK = Math.pow(10, -12.5 / 20); // ~0.2371 linear (-12.5 dBFS)
+const TARGET_PEAK = 10 ** (-12.5 / 20); // ~0.2371 linear (-12.5 dBFS)
 
 export type CallSoundCue = "none" | "incoming" | "dialing";
 

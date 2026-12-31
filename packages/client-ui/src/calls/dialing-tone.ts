@@ -4,9 +4,7 @@
  * loudness calibrated to -22.0 dBFS 300 ms momentary RMS so it sits softly
  * beneath the -12.5 dBFS incoming MarimbaDouble ringtone).
  *
- * Outgoing calls play this waveform directly through WebAudio; the generator
- * script (`packages/desktop/scripts/generate-dial-tone.mjs`) uses the same
- * functions to render the reference WAV (`AgentWechatSoftDial.wav`).
+ * Outgoing calls play this waveform directly through WebAudio.
  */
 
 export const DIALING_TONE_LOOP_SECONDS = 4.0;

@@ -76,8 +76,6 @@ flowchart LR
    wx messages list filehelper --limit 5
    ```
 
-5. **更新 OpenClaw**（如果你在使用）。请按 [OpenClaw 快速设置](/start/openclaw/)，把 `serverUrl` 和 `token` 替换为 `native` 配置块。移除 `pollIntervalMs` 和 `authPollIntervalMs`。保留 `dmPolicy`、`allowFrom` 和 `groups`，并在通道运行后确认它们的行为仍符合你的预期。
-
 </Steps>
 
 ## 有哪些变化 \{#what-changed}
@@ -86,7 +84,6 @@ flowchart LR
 | --- | --- |
 | `wx up` / `wx down` 启动容器 | `wx serve` 或 `wx daemon start` |
 | API 位于 `/api` | API 位于 `/v1`，路由和 ID 都不同。请参阅 [HTTP API](/api/overview/)。 |
-| OpenClaw 的 `serverUrl` + `token` | OpenClaw 的 `native` 配置块，使用令牌引用 |
 | 截图、VNC、选择聊天 | 已移除；Daemon 没有界面 |
 | 代理设置 | 暂不支持 |
 

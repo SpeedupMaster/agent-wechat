@@ -44,24 +44,6 @@
     "suspicious/noShadowRestrictedNames": 1,
     "suspicious/useIterableCallbackReturn": 10
   },
-  "packages/desktop": {
-    "style/useTemplate": 39
-  },
-  "packages/openclaw-extension": {
-    "complexity/noCommaOperator": 2,
-    "complexity/useOptionalChain": 6,
-    "correctness/noUnusedImports": 1,
-    "correctness/noUnusedVariables": 3,
-    "correctness/noVoidTypeReturn": 2,
-    "style/noNonNullAssertion": 376,
-    "style/useTemplate": 37,
-    "suspicious/noAssignInExpressions": 4,
-    "suspicious/noConfusingVoidType": 1,
-    "suspicious/noExplicitAny": 586,
-    "suspicious/noImplicitAnyLet": 9,
-    "suspicious/noTemplateCurlyInString": 1,
-    "suspicious/noThenProperty": 1
-  },
   "packages/shared": {
     "correctness/noUnusedFunctionParameters": 3,
     "correctness/noUnusedImports": 2,

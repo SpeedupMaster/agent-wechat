@@ -3,7 +3,7 @@ title: agent-wechat
 description: Run WeChat on a server and use it from the CLI, AI agents or your own code.
 template: splash
 hero:
-  tagline: Run your WeChat account on a server, without the WeChat app. Read chats and send messages and files from the command line, let an OpenClaw agent reply for you, or build your own integration on the HTTP API.
+  tagline: Run your WeChat account on a server, without the WeChat app. Read chats and send messages and files from the command line, or build your own integration on the HTTP API.
   image:
     file: ../../assets/wechat-chat.svg
     alt: A WeChat chat where an agent replies from the owner's account with a requested file
@@ -22,19 +22,17 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 ```mermaid
 flowchart LR
   CLI[wx CLI]
-  OC[OpenClaw]
-  App[Other agents and apps]
+  App[Your agents and apps]
   W["wx serve"]
   WS[WeChat servers]
   P[("Your WeChat profile")]
   CLI --> W
-  OC --> W
   App --> W
   W <--> WS
   W <--> P
 ```
 
-`wx serve` talks to WeChat directly; no WeChat app or desktop runs. It stores everything in WeChat's own data format, and can pick up an existing WeChat for Linux profile with its history. Every client goes through its HTTP API: the desktop app, the `wx` CLI, the OpenClaw plugin, and anything you build. The desktop app runs its own daemon, so it's the quickest way to try it.
+`wx serve` talks to WeChat directly; no WeChat app or desktop runs. It stores everything in WeChat's own data format, and can pick up an existing WeChat for Linux profile with its history. Every client goes through its HTTP API: the `wx` CLI and anything you build.
 
 ```bash
 npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
@@ -46,15 +44,15 @@ wx chats list
 
 <CardGrid>
   <Card title="Get started" icon="rocket">
-    The desktop app, the CLI, OpenClaw, or a daemon on a server. [Choose how to run it →](/start/requirements/)
+    The CLI, or a daemon on a server (`agent-wechat-native`). [Choose how to run it →](/start/requirements/)
   </Card>
   <Card title="Use it" icon="puzzle">
     Read and send messages, media, contacts, groups and calls. [Read and follow chats →](/use/read/)
   </Card>
-  <Card title="Connect an agent" icon="star">
-    Let an OpenClaw agent answer, send voice notes and take calls. [What your agent can do →](/openclaw/tools/)
-  </Card>
   <Card title="Build on the API" icon="seti:json">
     Write your own bot or app on the HTTP API and event stream. [HTTP API →](/api/overview/)
+  </Card>
+  <Card title="Reference" icon="open-book">
+    Every `wx` command, HTTP route, WebSocket message and Rust crate. [CLI reference →](/reference/cli/)
   </Card>
 </CardGrid>

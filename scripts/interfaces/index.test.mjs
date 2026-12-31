@@ -10,14 +10,12 @@ test("only the listings whose sources changed are selected", () => {
   assert.deepEqual(selected(["packages/native-client-rust/crates/wechat-call-contracts/src/call_types.rs"]), ["websocket", "http"]);
   assert.deepEqual(selected(["packages/native-client-rust/crates/wx/src/main.rs"]), ["cli"]);
   assert.deepEqual(selected(["packages/native-client-rust/crates/wechat-calls/src/mixer.rs"]), ["crates"]);
-  assert.deepEqual(selected(["packages/openclaw-extension/src/native-login.ts"]), ["openclaw"]);
   assert.deepEqual(selected(["docs/src/content/docs/use/media.mdx", "README.md"]), []);
 });
 
 test("shared inputs and hand-edited listings select their listings", () => {
   assert.deepEqual(selected(["packages/native-client-rust/Cargo.lock"]), ["cli", "storage", "websocket", "http", "events", "crates"]);
   assert.deepEqual(selected(["interfaces/http/openapi.json"]), ["http"]);
-  assert.deepEqual(selected(["docs/src/content/docs/openclaw/tools.mdx"]), ["openclaw"]);
   assert.deepEqual(
     selected(["scripts/interfaces/review.mjs"]),
     steps.map((step) => step.name),

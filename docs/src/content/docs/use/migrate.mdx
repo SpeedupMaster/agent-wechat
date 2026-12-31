@@ -75,8 +75,6 @@ flowchart LR
    wx messages list filehelper --limit 5
    ```
 
-5. **Update OpenClaw**, if you use it. Follow [OpenClaw quick setup](/start/openclaw/) to replace `serverUrl` and `token` with a `native` block. Remove `pollIntervalMs` and `authPollIntervalMs`. Keep `dmPolicy`, `allowFrom` and `groups`, and check they still behave as you want once the channel is running.
-
 </Steps>
 
 ## What changed
@@ -85,7 +83,6 @@ flowchart LR
 | --- | --- |
 | `wx up` / `wx down` start the container | `wx serve` or `wx daemon start` |
 | API at `/api` | API at `/v1`, with different routes and IDs. See [HTTP API](/api/overview/). |
-| OpenClaw `serverUrl` + `token` | OpenClaw `native` block with a token reference |
 | Screenshots, VNC, chat selection | Gone; the daemon has no UI |
 | Proxy settings | Not supported yet |
 

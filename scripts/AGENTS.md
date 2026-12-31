@@ -11,7 +11,7 @@ from the working directory.
 
 | Script | Home |
 | --- | --- |
-| A test or tool for one package | That package: `packages/client-ui/scripts/`, `packages/openclaw-extension/test/smoke/` or `packages/native-client-rust/scripts/`. Never `packages/cli/scripts/`: npm publishes that folder. |
+| A test or tool for one package | That package: `packages/client-ui/scripts/` or `packages/native-client-rust/scripts/`. Never `packages/cli/scripts/`: npm publishes that folder. |
 | CI runner setup, caching and artifact handoff | `ci/` |
 | Remote Boat sandbox setup and incremental build runner | `boat/` (see `scripts/boat/boat.md`) |
 | Hosted Mac setup and command runner | `revyl/` (see `scripts/revyl/revyl.md`) |
@@ -81,10 +81,10 @@ through their unit tests.
 | `release/preflight.mjs --reserve-tag` | Creates the version tag on GitHub, using `GH_TOKEN` |
 | `release/crates.mjs publish` | Publishes crates to crates.io. `plan` and `publish` refuse to run outside the main-branch release workflow. |
 | `release/crates-release.mjs prepare\|finish` | `prepare` creates the `crates-vVERSION` tag on GitHub; `finish` creates its GitHub release. Both refuse to run outside the main-branch release workflow. |
-| `release/sync-version.mjs` | Rewrites package manifests, the desktop Tauri config and Cargo lockfiles. `pnpm version-packages` runs it. |
+| `release/sync-version.mjs` | Rewrites package manifests and Cargo lockfiles. `pnpm version-packages` runs it. |
 | `release/pr-guard.mjs` | `check` reads `refs/heads/main` and writes `current` to `GITHUB_OUTPUT`; `cleanup` closes open same-repo `changeset-release/main` PRs and deletes that branch when `main` is still at `GITHUB_SHA`. Runs in `release.yml`. |
 | `ci/install-npm.sh`, `release/trigger.mjs`, `release/crates-release.mjs trigger` | Need GitHub Actions files such as `GITHUB_PATH`, `GITHUB_ENV`, `GITHUB_OUTPUT` or `GITHUB_EVENT_PATH`, and fail without them |
-| `ci/media-runtime.mjs DIR` | Downloads the desktop's pinned media helpers listed in `packages/desktop/media-assets.json` |
+| `ci/media-runtime.mjs DIR` | Downloads the pinned media helpers listed in `scripts/ci/media-assets.json` |
 | `ci/wait-artifact.mjs NAME --target T --job JOB` | Reads the current workflow run's jobs and artifacts through the GitHub API with `GH_TOKEN` until job `JOB` for target `T` succeeds and `NAME` is listed, or that job fails. Needs `GITHUB_REPOSITORY`, `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, so it only works inside a workflow job. |
 | `ci/claude-review-comment.mjs` | Creates or replaces the Claude review summary comment on a pull request. Only `claude-code-review.yml` calls it, through `actions/github-script`. |
 | `ci/ui-videos-comment.mjs` | Commits recorded UI videos under `refs/ui-videos/pr-<number>`, keeping earlier ones, and creates or updates the UI videos comment on a pull request. Only the `videos` job of `ui-screenshots.yml` calls it, through `actions/github-script`. |
@@ -108,7 +108,6 @@ logs in to WeChat or sends a message.
 | `node scripts/smoke/package.mjs DIR` | `pnpm install`, and artifacts from `release/build.sh` or `release/portable-build.mjs` in `DIR` |
 | `node scripts/smoke/simulator.mjs` | Binaries from `cargo build --workspace --profile test`; `pnpm native:simulator:smoke` builds and runs it |
 | `node scripts/smoke/soak.mjs` | `wx-dev` from `cargo build --profile test -p wechat-simulator`. `SOAK_ROUNDS`, `SOAK_SEED`, `SOAK_CHECKPOINT_EVERY` and `SOAK_IDLE_SECONDS` size the run; CI runs 6 rounds on pull requests and 60 nightly (`soak.yml`). It checks the hub's work counts against `LIMITS` in the script and prints the measured numbers at each checkpoint, and its Moments requests against the soak's Moments activity (`soak-moments.mjs`). It also checks what each saved sync position costs (`soak-positions.mjs`), once from a nearly full official store. |
-| `node --experimental-strip-types scripts/smoke/calls-api.mjs` | `pnpm build` and the same Rust binaries. `WX_BINARY` and `WX_CALLS_FIXTURE_BINARY` override their paths. |
 | `python3 scripts/smoke/container.py IMAGE` | Docker and an image from `pnpm build:image` |
 | `python3 scripts/smoke/service.py /abs/path/to/wx` | `systemd-analyze` with a running user session |
 | `bash scripts/release/build.sh [DIR]` | Docker. Builds the Linux release in a Debian Bookworm container and runs `packages/native-client-rust/scripts/smoke.py` on it. |

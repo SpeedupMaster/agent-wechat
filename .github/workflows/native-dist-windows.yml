@@ -2,11 +2,6 @@ name: Native distribution · Windows
 on:
   pull_request:
     paths:
-      - 'packages/desktop/**'
-      - 'packages/client-ui/**'
-      - '!packages/client-ui/scenes/**'
-      - '!packages/client-ui/scripts/**'
-      - '!packages/client-ui/journeys/**'
       - 'packages/native-client-rust/**'
       - 'rust-toolchain.toml'
       - 'packages/cli/**'
@@ -16,6 +11,7 @@ on:
       - 'scripts/ci/build.py'
       - 'scripts/ci/msvc.ps1'
       - 'scripts/ci/media-runtime.mjs'
+      - 'scripts/ci/media-assets.json'
       - 'scripts/ci/wait-artifact.mjs'
       - 'scripts/release/portable-build.mjs'
       - 'scripts/release/manifest.mjs'
@@ -29,8 +25,6 @@ on:
       - '.github/workflows/native-dist-windows.yml'
       - '.github/workflows/native-portable.yml'
       - '.github/workflows/native-release.yml'
-      - '.github/workflows/desktop.yml'
-      - '.github/workflows/windows-signing.yml'
       - '.github/actions/rust-cache/**'
       - 'package.json'
       - '.node-version'
@@ -48,9 +42,6 @@ on:
       - 'packages/native-client-rust/Cargo.toml'
       - 'packages/native-client-rust/crates/*/Cargo.toml'
       - 'packages/native-client-rust/**/.cargo/config*'
-      - 'packages/desktop/src-tauri/Cargo.lock'
-      - 'packages/desktop/src-tauri/Cargo.toml'
-      - 'packages/desktop/src-tauri/.cargo/config*'
       - 'rust-toolchain.toml'
       - '.cargo/config*'
       - 'scripts/ci/cache-key*.py'
@@ -58,7 +49,6 @@ on:
       - 'scripts/ci/msvc.ps1'
       - '.github/workflows/native-dist-windows.yml'
       - '.github/workflows/native-portable.yml'
-      - '.github/workflows/desktop.yml'
       - '.github/actions/rust-cache/**'
   schedule:
     - cron: '41 10 * * 0'
@@ -79,12 +69,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Main-branch runs exist to fill the caches, so they run release, tests and
-    # desktop builds on Windows.
+    # Main-branch runs exist to fill the caches, so they run release and tests on Windows.
     outputs:
       native_release: ${{ github.event_name != 'pull_request' || steps.filter.outputs.native_release == 'true' }}
       native_tests: ${{ github.event_name != 'pull_request' || steps.filter.outputs.native_tests == 'true' }}
-      desktop: ${{ github.event_name != 'pull_request' || steps.filter.outputs.desktop == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -106,6 +94,7 @@ jobs:
               - 'scripts/ci/build.py'
               - 'scripts/ci/msvc.ps1'
               - 'scripts/ci/media-runtime.mjs'
+              - 'scripts/ci/media-assets.json'
               - 'scripts/ci/wait-artifact.mjs'
               - 'scripts/release/portable-build.mjs'
               - 'scripts/release/manifest.mjs'
@@ -132,6 +121,7 @@ jobs:
               - 'scripts/ci/cache-key*.py'
               - 'scripts/ci/msvc.ps1'
               - 'scripts/ci/media-runtime.mjs'
+              - 'scripts/ci/media-assets.json'
               - 'scripts/ci/artifact.mjs'
               - 'scripts/ci/wait-artifact.mjs'
               - 'scripts/smoke/media-assertions*.mjs'
@@ -146,40 +136,8 @@ jobs:
               - '.node-version'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
-            desktop:
-              - 'scripts/release/portable-build.mjs'
-              - 'scripts/release/manifest.mjs'
-              - '.github/workflows/native-portable.yml'
-              - '.github/workflows/native-release.yml'
-              - 'packages/desktop/**'
-              - 'packages/client-ui/**'
-              - '!packages/client-ui/scenes/**'
-              - '!packages/client-ui/scripts/**'
-              - '!packages/client-ui/journeys/**'
-              - 'packages/shared/**'
-              - 'packages/native-client-rust/**'
-              - '!packages/native-client-rust/**/tests/**'
-              - '!packages/native-client-rust/**/*_tests.rs'
-              - '!packages/native-client-rust/**/tests.rs'
-              - 'packages/cli/**'
-              - 'scripts/ci/cache-key*.py'
-              - 'scripts/ci/artifact.mjs'
-              - 'scripts/ci/msvc.ps1'
-              - 'scripts/ci/wait-artifact.mjs'
-              - '.github/workflows/desktop.yml'
-              - '.github/workflows/windows-signing.yml'
-              - '.github/workflows/native-dist-windows.yml'
-              - '.github/actions/rust-cache/**'
-              - 'rust-toolchain.toml'
-              - 'package.json'
-              - '.node-version'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'turbo.json'
-              - '.cargo/config*'
 
-  # Builds and smokes wx.exe and immediately uploads it so Desktop starts as
-  # soon as wx.exe finishes instead of waiting on Windows unit tests.
+  # Builds and smokes wx.exe and uploads it for portable-tests.
   portable-release:
     needs: changes
     permissions:
@@ -209,19 +167,3 @@ jobs:
       windows_arm64: false
       artifact_prefix: native-validation
       native_artifact_jobs: ${{ needs.changes.outputs.native_release == 'true' && 'portable-release / build' || '' }}
-
-  desktop:
-    needs: [changes, portable-release]
-    permissions:
-      contents: read
-      id-token: write
-      actions: read
-    if: >-
-      !cancelled() && needs.changes.outputs.desktop == 'true' &&
-      (needs.portable-release.result == 'success' || needs.portable-release.result == 'skipped')
-    uses: ./.github/workflows/desktop.yml
-    with:
-      platforms: windows-x64
-      run_format: false
-      native_artifact_prefix: ${{ needs.changes.outputs.native_release == 'true' && 'native-validation' || '' }}
-      native_artifact_jobs: portable-release / build

@@ -125,8 +125,7 @@ test("trigger paths are supported globs or exact files, and match like the workf
   assert.ok(!matchesPaths("packages/client-ui/sub/.md"));
   assert.ok(matchesPaths("packages/client-ui/dir.md/index.tsx"));
   assert.ok(matchesPaths("packages/client-ui/README.mdx"));
-  assert.ok(matchesPaths("packages/desktop/media-assets.json"));
-  assert.ok(!matchesPaths("packages/desktop/src/main.rs"));
+  assert.ok(matchesPaths("scripts/ci/media-assets.json"));
   assert.ok(!matchesPaths("packages/client-uix/file"));
   assert.ok(!matchesPaths("packages/client-uix/a.md"));
   // Patterns apply sequentially like GitHub Actions `paths:`.

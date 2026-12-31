@@ -8,8 +8,6 @@
 //   reference/cli.mdx, reference/cli/<group>.mdx   from interfaces/cli/wx.txt
 //   reference/http.mdx, reference/http/<tag>.mdx   from interfaces/http/openapi.json
 //   reference/calls-websocket.mdx                  from interfaces/http/calls-websocket.txt
-//   reference/openclaw-tools.mdx                   from interfaces/openclaw/tools.txt
-//   reference/openclaw-config.mdx                  from interfaces/openclaw/config.txt
 //   reference/rust-crates.mdx                      from interfaces/crates/ and each crate's Cargo.toml
 //
 // A note in docs/reference-notes/<page>.md (for example `cli/messages.md` or
@@ -30,8 +28,6 @@ export const generatedPaths = [
   "reference/http.mdx",
   "reference/http/",
   "reference/calls-websocket.mdx",
-  "reference/openclaw-tools.mdx",
-  "reference/openclaw-config.mdx",
   "reference/rust-crates.mdx",
 ];
 
@@ -347,47 +343,6 @@ function callsWebsocketPage() {
   };
 }
 
-// OpenClaw -------------------------------------------------------------------------
-
-function openclawPages() {
-  const tools = rows("interfaces/openclaw/tools.txt");
-  const toolNames = tools.filter((row) => row.item.startsWith("tool ") && !row.item.slice(5).includes("."));
-  const toolBody = toolNames
-    .map((tool) => {
-      const name = tool.item.slice(5);
-      const params = tools
-        .filter((row) => row.item.startsWith(`tool ${name}.`))
-        .map((row) => [code(row.item.slice(`tool ${name}.`.length)), text(row.attrs), text(row.doc)]);
-      return `## \`${name}\`\n\n${text(tool.doc)}${tool.attrs !== "-" ? ` (${text(tool.attrs)})` : ""}\n\n${table(["Parameter", "Type", "Description"], params)}`;
-    })
-    .join("\n");
-  const config = rows("interfaces/openclaw/config.txt");
-  const configBody = ["plugin", "channel"]
-    .map((kind) => {
-      const own = config.filter((row) => row.item.startsWith(`${kind} `));
-      if (!own.length) return "";
-      return `## ${kind === "plugin" ? "Plugin settings" : "Channel settings"}\n\n${table(
-        ["Key", "Type", "Description"],
-        own.map((row) => [code(row.item.slice(kind.length + 1)), text(row.attrs), text(row.doc)]),
-      )}`;
-    })
-    .join("\n");
-  return {
-    "reference/openclaw-tools.mdx": page({
-      title: "OpenClaw tools reference",
-      description: "Every tool the OpenClaw plugin gives your agent, with its parameters.",
-      slug: "openclaw-tools",
-      body: toolBody,
-    }),
-    "reference/openclaw-config.mdx": page({
-      title: "OpenClaw settings reference",
-      description: "Every OpenClaw plugin and channel setting.",
-      slug: "openclaw-config",
-      body: configBody,
-    }),
-  };
-}
-
 // Rust crates -----------------------------------------------------------------------
 
 function rustCratesPage() {
@@ -418,7 +373,7 @@ ${table(["Crate", "What it does", "Public items"], lines)}`,
 
 /** Every generated page: `{ 'reference/cli.mdx': text, … }`. */
 export function generatePages() {
-  return { ...cliPages(), ...httpPages(), ...callsWebsocketPage(), ...openclawPages(), ...rustCratesPage() };
+  return { ...cliPages(), ...httpPages(), ...callsWebsocketPage(), ...rustCratesPage() };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

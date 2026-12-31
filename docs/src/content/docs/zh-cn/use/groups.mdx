@@ -227,8 +227,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: mention-001"
 </TabItem>
 </Tabs>
 
-要从 OpenClaw 提醒某人，请参阅[提醒成员](/openclaw/tools/#mention-people-in-a-group)。
-
 <Aside title="使用提示">
 - 微信会决定你的账号是否可以进行每项修改，因此请求成功后，仍可能有部分成员的变更未获确认。只有群主和管理员可以发布群公告；群公告仅支持文字，最多 2000 个字符，不能包含图片或文件。暂不支持转让群主和创建邀请链接。群通知设置适用于普通群聊。
 - @ 提醒适用于已保存群聊中的普通文本。单聊和媒体消息会拒绝 @ 提醒。

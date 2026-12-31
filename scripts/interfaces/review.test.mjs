@@ -152,7 +152,7 @@ test("the comment lists breaking changes, missing docs and changeset gaps with a
   const head = listing([...cli.slice(0, 2), "wx chats list --new | switch | MISSING HELP"]);
   const body = renderComment({
     baseline: false,
-    changesets: new Map([["@agent-wechat/agent-wechat", "patch"]]),
+    changesets: new Map([["@agent-wechat/cli", "patch"]]),
     reports: [{ file, surface: surface(file), base, head, baseline: false, result: compareListing("cli", base, head) }],
   });
   assert.match(body, /### Breaking changes/);

@@ -107,7 +107,6 @@ jobs:
           node scripts/release/notes.mjs --output "$RUNNER_TEMP/native-release-notes.md"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @agent-wechat/cli build
-      - run: pnpm --filter @agent-wechat/agent-wechat... build
       - name: Build the native release executable
         uses: docker/build-push-action@v7.4.0
         with:
@@ -156,45 +155,6 @@ jobs:
       artifact_prefix: native-release
       platforms: windows
       simulator_checks: false
-  # Linux and Windows desktop builds start alongside the CLI builds: each
-  # platform compiles and tests while its CLI builds, then waits for that one
-  # artifact. Signing in desktop.yml starts per platform, so it can run while
-  # another platform's CLI checks are still going; prepare still requires every
-  # job before publishing.
-  desktop:
-    needs: [plan, reserve-tag]
-    if: needs.plan.outputs.publish == 'true'
-    permissions:
-      contents: read
-      id-token: write
-      actions: read
-    uses: ./.github/workflows/desktop.yml
-    with:
-      release: true
-      platforms: non-macos
-      run_format: true
-      native_artifact_prefix: native-release
-      # The jobs above that upload those artifacts: Linux, then Windows.
-      native_artifact_jobs: build, portable-windows / build
-    secrets: inherit
-  # Starts only after portable-macos finishes and frees its macOS runner slot so
-  # the release cannot deadlock under macOS runner concurrency limits without
-  # waiting on Windows ARM64/x64 portable legs.
-  desktop-macos:
-    needs: [plan, reserve-tag, portable-macos]
-    if: needs.plan.outputs.publish == 'true'
-    permissions:
-      contents: read
-      id-token: write
-      actions: read
-    uses: ./.github/workflows/desktop.yml
-    with:
-      release: true
-      platforms: macos-arm64
-      run_format: false
-      native_artifact_prefix: native-release
-      native_artifact_jobs: portable-macos / build
-    secrets: inherit
   # Runs Linux ARM64 workspace tests alongside the release (PRs cover x64 lint
   # and tests). No publishing job waits for it.
   checks:
@@ -208,7 +168,7 @@ jobs:
       simulator_checks: false
       arm64_only: true
   prepare:
-    needs: [plan, build, portable-macos, portable-windows, desktop, desktop-macos]
+    needs: [plan, build, portable-macos, portable-windows]
     environment: native-release
     permissions:
       contents: write
@@ -229,12 +189,6 @@ jobs:
         run: |
           node --test scripts/release/merge.test.mjs
           node scripts/release/merge.mjs artifacts/native artifacts/fragments/native-release-*
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: desktop-release-*
-          path: artifacts/desktop-fragments
-      - name: Verify final signed desktop packages
-        run: node packages/desktop/scripts/merge-manifests.mjs artifacts/desktop artifacts/desktop-fragments/desktop-release-*
       - name: Validate release channel and render versioned Changesets notes
         id: release_policy
         env:
@@ -246,7 +200,6 @@ jobs:
         with:
           subject-path: |
             artifacts/native/*
-            artifacts/desktop/*
       - name: Publish new assets without replacing existing release files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -265,7 +218,7 @@ jobs:
           else
             gh release create "$TAG" --verify-tag --title "$TAG" --notes-file artifacts/release-notes.md "${RELEASE_FLAGS[@]}"
           fi
-          gh release upload "$TAG" artifacts/native/* artifacts/desktop/*
+          gh release upload "$TAG" artifacts/native/*
 
   image:
     needs: [plan, prepare]
@@ -319,7 +272,6 @@ jobs:
         run: node scripts/release/policy.mjs --check-registry
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @agent-wechat/cli build
-      - run: pnpm --filter @agent-wechat/agent-wechat... build
       - name: Verify native assets and embed npm checksum manifest
         run: node scripts/release/prepare-package.mjs
       - name: Publish to npm

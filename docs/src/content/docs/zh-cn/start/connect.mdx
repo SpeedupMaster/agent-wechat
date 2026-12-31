@@ -78,7 +78,7 @@ import qrLogin from '../../../../assets/qr-login.svg';
 
 </Steps>
 
-连接完成！接下来，可以让 Daemon [在后台持续运行](/start/run/)，然后通过 [CLI](/use/read/)、[OpenClaw](/start/openclaw/) 或[你自己的代码](/api/overview/)使用它。
+连接完成！接下来，可以让 Daemon [在后台持续运行](/start/run/)，然后通过 [CLI](/use/read/) 或[你自己的代码](/api/overview/)使用它。
 
 退出登录和删除 Profile 的方法见[备份与维护](/use/maintain/#sign-out-or-remove-a-profile)。
 
@@ -86,7 +86,6 @@ import qrLogin from '../../../../assets/qr-login.svg';
 - **新 Profile 不包含旧的聊天记录。** 微信不会向新登录下发完整的历史消息，因此新 Profile 只会从登录之后的新消息开始记录。
 - **使用 `--official` 时，Daemon 运行期间请保持微信关闭。** 两者同时写入同一批文件可能导致数据损坏。
 - **账号必须一致。** 使用 `--official` 时，请用这些文件所属的微信账号登录；Daemon 不会把其他账号的消息写入这些文件。
-- **正在使用 AgentWechat 桌面应用？** 其内置的 Hub 使用相同的默认端口（`127.0.0.1:6174`）。请在 **设置 → 导出 CLI 密钥** 中导出密钥，而不要另外启动一个 Daemon。
 - **下次启动 Daemon 时会自动重连。** 只有微信结束登录会话后，才需要重新登录。
 - **没有终端界面？** `wx` 会把二维码保存为 PNG 图片，并打印图片路径。
 - **手机确认一直没有反应？** 某些确认流程需要手机通过局域网访问 Daemon（端口 8050 至 8100）。请检查防火墙和 Wi-Fi 的客户端隔离设置。

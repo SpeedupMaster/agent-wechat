@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 export const TRIGGER_PATHS = [
   "packages/client-ui/**",
   "!packages/client-ui/**/*.md",
-  "packages/desktop/media-assets.json",
+  "scripts/ci/media-assets.json",
   "packages/shared/**",
   "packages/native-client-rust/crates/wechat-simulator/**",
   "pnpm-lock.yaml",

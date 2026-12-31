@@ -18,7 +18,7 @@ export const accessKeysScenes = [
         scopes: ["read", "media"],
       });
       await sim.client.issueToken({
-        name: "OpenClaw agent",
+        name: "Automation agent",
         accounts: ["*"],
         scopes: ["read", "media", "send", "read-state", "login"],
         expiresAt: Math.floor(Date.now() / 1000) + 90 * 24 * 60 * 60,
@@ -38,7 +38,7 @@ export const accessKeysScenes = [
     actions: async ({ page, expect }) => {
       await page.getByRole("tab", { name: /^Access keys/ }).click();
       await expect(page.getByText("Webhook reader")).toBeVisible();
-      await expect(page.getByText("OpenClaw agent")).toBeVisible();
+      await expect(page.getByText("Automation agent")).toBeVisible();
       await expect(page.getByRole("button", { name: /Show revoked & expired keys \(1\)/ })).toBeVisible();
     },
     mask: (page) => [maskHubUrl(page), page.locator(".access-key-prefix"), page.locator(".access-key-meta-line")],

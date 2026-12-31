@@ -241,7 +241,7 @@ export function buildIssueUrl(env: SupportEnvironment): string {
 
   const environment = [
     `- agent-wechat version (\`wx version\`): ${versionLine}`,
-    `- Installed with (npm, release binary, Docker, desktop app, OpenClaw managed mode, source): ${installedWith}`,
+    `- Installed with (npm, release binary, Docker, source): ${installedWith}`,
     `- OS and architecture: ${platformLine}`,
     `- Logged in with (\`wx auth login\`, or \`--official\`): `,
   ].join("\n");

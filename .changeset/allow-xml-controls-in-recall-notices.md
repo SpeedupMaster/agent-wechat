@@ -1,6 +1,5 @@
 ---
 "@agent-wechat/cli": patch
-"@agent-wechat/desktop": patch
 "@agent-wechat/rust-crates": patch
 ---
 

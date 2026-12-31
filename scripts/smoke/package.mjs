@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real tarball/installer check using local artifacts only. Never installs globally.
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile, copyFile, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
@@ -92,22 +92,6 @@ try {
   assert.match(audioHelp.stdout, /--output-device/);
   const devicesHelp = await exec(process.execPath, [launcher, "calls", "devices", "--help"], { env: { ...process.env, AGENT_WECHAT_NATIVE_BINARY: "" } });
   assert.match(devicesHelp.stdout, /local microphone, speaker and camera devices/i);
-  // Exercise the same canonical npm-bin symlink/payload adapter used by managed
-  // OpenClaw hosting; this creates only temporary empty account slots.
-  const bin = join(temporary, "bin");
-  await mkdir(bin);
-  if (process.platform === "win32") {
-    await cp(root, join(bin, "node_modules", "@agent-wechat", "cli"), { recursive: true });
-  } else await symlink(launcher, join(bin, "wx"));
-  await exec(
-    process.execPath,
-    [
-      "--experimental-strip-types",
-      resolve("packages/openclaw-extension/test/smoke/host.mjs"),
-      process.platform === "win32" ? join(bin, "node_modules", "@agent-wechat", "cli", "scripts", "native-launcher.mjs") : join(bin, "wx"),
-    ],
-    { maxBuffer: 1024 * 1024 },
-  );
   console.log(`Tarball verified: ${packed.filename}; offline installation and native identity passed. No global installation or network download occurred.`);
 } finally {
   await rm(temporary, { recursive: true, force: true });

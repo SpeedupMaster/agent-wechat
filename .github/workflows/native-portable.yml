@@ -224,9 +224,9 @@ jobs:
       # Recreate junctions after restore: Windows archives may point at another
       # runner's workspace. Existing package bytes still avoid a full install.
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
-        run: pnpm install --frozen-lockfile --prefer-offline --filter @agent-wechat/agent-wechat...
+        run: pnpm install --frozen-lockfile --prefer-offline --filter @agent-wechat/cli...
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
-        run: pnpm --filter @agent-wechat/agent-wechat... build
+        run: pnpm --filter @agent-wechat/cli... build
       - name: Require a successful release build
         if: steps.native-executable.outputs.cache-hit != 'true' && (runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false')
         run: python scripts/ci/build.py wait

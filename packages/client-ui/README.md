@@ -412,8 +412,7 @@ The development preview implements these requests in the local simulator through
 the same Core admission, one-attempt operation journal, codec validation and
 profile projection as the native backend. Only local fixture replies are
 substituted. No official endpoint has been used to validate this UI. Synthetic
-notices make new mock groups visible as conversations; system notices do not
-start OpenClaw agent turns.
+notices make new mock groups visible as conversations.
 
 ## Accounts and conversation details
 
@@ -450,8 +449,8 @@ Group details load all roster pages.
 | Conversations    | Contacts, thread filters, paginated history/search, full group roster, read-state, avatars and group controls |
 | Messaging        | Text and attachment composer, progress, receipt status, uncertainty, self-sends and SSE replay                |
 | Media            | Image/video/voice previews, downloads, incoming animated stickers and outgoing file/image/video/voice jobs    |
-| Settings         | Appearance and account controls; agent configuration and desktop settings remain follow-ups                   |
-| Distribution     | Browser development preview; production hosting and Tauri packaging remain follow-ups                         |
+| Settings         | Appearance and account controls                                                                               |
+| Distribution     | Browser client UI against the local simulator or a native daemon                                              |
 
 ## Translations
 
@@ -465,11 +464,8 @@ translation lacks shows the English text.
 - For a sentence containing an element, use `richText("area.key", { name: <strong>…</strong> })`
   rather than joining fragments, so a translator can reorder the sentence.
 - Add new English text to `en.json` only; translations follow separately.
-- The desktop app's tray and notification text is under `desktopShell` and is read
-  by `packages/desktop/src-tauri/src/i18n.rs`. Notifications of cards also use the
-  chat list's `messageSummary` and `threadPreview` text.
 - To add a language, add `locales/<tag>.json` and list the tag in `languages` in
-  `src/i18n.ts` and `CATALOGS` in `src-tauri/src/i18n.rs`.
+  `src/i18n.ts`.
 
 `pnpm i18n check` (run in CI) fails on keys used in code but missing from English,
 unused English keys, and translations that would render wrongly. Missing translations
@@ -613,7 +609,7 @@ Wait for the UI with `expect` first; a pause is never for synchronisation.
 
 The first run builds the simulator and the SDK, like the scenes, and needs `ffmpeg`
 and `ffprobe` on `PATH`. Set `WX_DEV_BINARY` to reuse a built `wx-dev`. Without a
-system FFmpeg, `node scripts/ci/media-runtime.mjs DIR` downloads the desktop's pinned
+system FFmpeg, `node scripts/ci/media-runtime.mjs DIR` downloads the pinned
 static builds into `DIR` (add it to `PATH`); CI uses those. Their FFmpeg has no
 `drawtext`, so contact sheets made with it have no time stamps.
 
@@ -665,7 +661,7 @@ do not contact a live endpoint.
 Linux x64 validation including thread summaries: 527 Rust tests
 passed across 20 executables in a non-root, read-only container with external
 networking disabled. Rust doc tests, pinned format/Clippy and generated contracts
-passed. The client passed 43 model tests, the SDK 41 and OpenClaw 239; workspace
+passed. The client passed 43 model tests and the SDK 41; workspace
 build/typecheck passed. Both complete simulator journeys passed.
 
 The group journey checks create/rename, own display name, mute/unmute, add/remove,

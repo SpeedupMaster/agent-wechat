@@ -2,11 +2,6 @@ name: Native distribution · macOS
 on:
   pull_request:
     paths:
-      - 'packages/desktop/**'
-      - 'packages/client-ui/**'
-      - '!packages/client-ui/scenes/**'
-      - '!packages/client-ui/scripts/**'
-      - '!packages/client-ui/journeys/**'
       - 'packages/native-client-rust/**'
       - 'rust-toolchain.toml'
       - 'packages/cli/**'
@@ -15,6 +10,7 @@ on:
       - 'scripts/ci/artifact.mjs'
       - 'scripts/ci/build.py'
       - 'scripts/ci/media-runtime.mjs'
+      - 'scripts/ci/media-assets.json'
       - 'scripts/ci/wait-artifact.mjs'
       - 'scripts/release/portable-build.mjs'
       - 'scripts/release/manifest.mjs'
@@ -28,7 +24,6 @@ on:
       - '.github/workflows/native-dist-macos.yml'
       - '.github/workflows/native-portable.yml'
       - '.github/workflows/native-release.yml'
-      - '.github/workflows/desktop.yml'
       - '.github/actions/rust-cache/**'
       - 'package.json'
       - '.node-version'
@@ -46,16 +41,12 @@ on:
       - 'packages/native-client-rust/Cargo.toml'
       - 'packages/native-client-rust/crates/*/Cargo.toml'
       - 'packages/native-client-rust/**/.cargo/config*'
-      - 'packages/desktop/src-tauri/Cargo.lock'
-      - 'packages/desktop/src-tauri/Cargo.toml'
-      - 'packages/desktop/src-tauri/.cargo/config*'
       - 'rust-toolchain.toml'
       - '.cargo/config*'
       - 'scripts/ci/cache-key*.py'
       - 'scripts/ci/build.py'
       - '.github/workflows/native-dist-macos.yml'
       - '.github/workflows/native-portable.yml'
-      - '.github/workflows/desktop.yml'
       - '.github/actions/rust-cache/**'
   schedule:
     - cron: '41 10 * * 0'
@@ -76,12 +67,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Main-branch runs exist to fill the caches, so they run release, tests and
-    # desktop builds on macOS.
+    # Main-branch runs exist to fill the caches, so they run release and tests on macOS.
     outputs:
       native_release: ${{ github.event_name != 'pull_request' || steps.filter.outputs.native_release == 'true' }}
       native_tests: ${{ github.event_name != 'pull_request' || steps.filter.outputs.native_tests == 'true' }}
-      desktop: ${{ github.event_name != 'pull_request' || steps.filter.outputs.desktop == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -102,6 +91,7 @@ jobs:
               - 'scripts/ci/artifact.mjs'
               - 'scripts/ci/build.py'
               - 'scripts/ci/media-runtime.mjs'
+              - 'scripts/ci/media-assets.json'
               - 'scripts/ci/wait-artifact.mjs'
               - 'scripts/release/portable-build.mjs'
               - 'scripts/release/manifest.mjs'
@@ -129,39 +119,10 @@ jobs:
               - '.github/workflows/native-dist-macos.yml'
               - '.github/workflows/native-portable.yml'
               - '.github/actions/rust-cache/**'
-            desktop:
-              - 'scripts/release/portable-build.mjs'
-              - 'scripts/release/manifest.mjs'
-              - '.github/workflows/native-portable.yml'
-              - '.github/workflows/native-release.yml'
-              - 'packages/desktop/**'
-              - 'packages/client-ui/**'
-              - '!packages/client-ui/scenes/**'
-              - '!packages/client-ui/scripts/**'
-              - '!packages/client-ui/journeys/**'
-              - 'packages/shared/**'
-              - 'packages/native-client-rust/**'
-              - '!packages/native-client-rust/**/tests/**'
-              - '!packages/native-client-rust/**/*_tests.rs'
-              - '!packages/native-client-rust/**/tests.rs'
-              - 'packages/cli/**'
-              - 'scripts/ci/cache-key*.py'
-              - 'scripts/ci/artifact.mjs'
-              - 'scripts/ci/wait-artifact.mjs'
-              - '.github/workflows/desktop.yml'
-              - '.github/workflows/native-dist-macos.yml'
-              - '.github/actions/rust-cache/**'
-              - 'rust-toolchain.toml'
-              - 'package.json'
-              - '.node-version'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'turbo.json'
-              - '.cargo/config*'
 
   # Folds macOS platform-tests into the macOS build runner so each PR uses at
-  # most one macOS runner at a time; test-only PRs skip release compilation and
-  # desktop builds while still running all macOS Rust tests and clippy.
+  # most one macOS runner at a time; test-only PRs skip release compilation
+  # while still running all macOS Rust tests and clippy.
   portable:
     needs: changes
     permissions:
@@ -173,21 +134,3 @@ jobs:
       platforms: macos
       macos_release: ${{ needs.changes.outputs.native_release == 'true' }}
       windows_arm64: false
-
-  # Waits for portable before starting so a waiting desktop job never holds a
-  # macOS runner slot while its CLI build queues.
-  desktop:
-    needs: [changes, portable]
-    permissions:
-      contents: read
-      id-token: write
-      actions: read
-    if: >-
-      !cancelled() && needs.changes.outputs.desktop == 'true' &&
-      (needs.portable.result == 'success' || needs.portable.result == 'skipped')
-    uses: ./.github/workflows/desktop.yml
-    with:
-      platforms: macos-arm64
-      run_format: false
-      native_artifact_prefix: ${{ needs.changes.outputs.native_release == 'true' && 'native-validation' || '' }}
-      native_artifact_jobs: portable / build

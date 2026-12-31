@@ -48,7 +48,6 @@ jobs:
             echo "listings=$listings"
             # cli, storage, websocket, http and events are cargo tests; crates reads rustdoc JSON.
             echo "rust=$(grep -qwE 'cli|storage|websocket|http|events|crates' <<<"$listings" && echo true || echo false)"
-            echo "openclaw=$(grep -qw openclaw <<<"$listings" && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
       # Required checks must always report, so a PR that affects no listing passes here.
       - name: Skip unchanged listings
@@ -79,8 +78,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: cmake
-      - if: steps.affected.outputs.openclaw == 'true'
-        run: pnpm install --frozen-lockfile
       - if: steps.affected.outputs.listings != ''
         name: Check the affected listings against the code
         env:

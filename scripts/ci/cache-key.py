@@ -44,65 +44,6 @@ def _normalize_manifest(path: Path) -> dict:
     return manifest
 
 
-def _collect_manifest_closure(root: Path, entry_manifest: Path) -> list[Path]:
-    resolved_root = root.resolve()
-    visited: dict[Path, None] = {}
-    workspace_cache: dict[Path, dict] = {}
-    queue = [entry_manifest.resolve()]
-    while queue:
-        manifest_path = queue.pop(0)
-        if manifest_path in visited or not manifest_path.is_file():
-            continue
-        if not manifest_path.is_relative_to(resolved_root):
-            continue
-        visited[manifest_path] = None
-        parsed = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        inherited_deps: set[str] = set()
-        for table in _dependency_tables(parsed):
-            if not isinstance(table, dict):
-                continue
-            for dep_name, dep in table.items():
-                if not isinstance(dep, dict):
-                    continue
-                if isinstance(dep.get("path"), str):
-                    dep_manifest = (manifest_path.parent / dep["path"] / "Cargo.toml").resolve()
-                    if dep_manifest not in visited and dep_manifest.is_file():
-                        queue.append(dep_manifest)
-                elif dep.get("workspace") is True:
-                    inherited_deps.add(dep_name)
-        if isinstance(parsed.get("workspace"), dict):
-            continue
-        parent = manifest_path.parent.parent
-        while parent == resolved_root or resolved_root in parent.parents:
-            candidate = parent / "Cargo.toml"
-            if candidate in workspace_cache:
-                ws_toml = workspace_cache[candidate]
-            elif candidate.is_file():
-                candidate_toml = tomllib.loads(candidate.read_text(encoding="utf-8"))
-                if not isinstance(candidate_toml.get("workspace"), dict):
-                    if parent == resolved_root:
-                        break
-                    parent = parent.parent
-                    continue
-                workspace_cache[candidate] = candidate_toml
-                visited[candidate] = None
-                ws_toml = candidate_toml
-            else:
-                if parent == resolved_root:
-                    break
-                parent = parent.parent
-                continue
-            ws_deps = ws_toml.get("workspace", {}).get("dependencies", {})
-            for dep_name in inherited_deps:
-                ws_dep = ws_deps.get(dep_name) if isinstance(ws_deps, dict) else None
-                if isinstance(ws_dep, dict) and isinstance(ws_dep.get("path"), str):
-                    dep_manifest = (candidate.parent / ws_dep["path"] / "Cargo.toml").resolve()
-                    if dep_manifest not in visited and dep_manifest.is_file():
-                        queue.append(dep_manifest)
-            break
-    return sorted(visited)
-
-
 def _include_cargo_configs(include, directories: list[Path]) -> None:
     seen: set[Path] = set()
     for directory in directories:
@@ -133,16 +74,6 @@ def cache_digest(root: Path, scope: str) -> str:
                            if "source" in package or "checksum" in package]
         include(workspace / "Cargo.lock", lock)
         _include_cargo_configs(include, [resolved_root, workspace, *(path.parent for path in manifests[1:])])
-    elif scope == "desktop":
-        desktop = resolved_root / "packages/desktop/src-tauri"
-        manifests = _collect_manifest_closure(resolved_root, desktop / "Cargo.toml")
-        for path in manifests:
-            include(path, _normalize_manifest(path))
-        lock = tomllib.loads((desktop / "Cargo.lock").read_text(encoding="utf-8"))
-        lock["package"] = [package for package in lock["package"]
-                           if "source" in package or "checksum" in package]
-        include(desktop / "Cargo.lock", lock)
-        _include_cargo_configs(include, [resolved_root, desktop, *(path.parent for path in manifests)])
     elif scope == "pnpm":
         for path in [resolved_root / "package.json", *sorted((resolved_root / "packages").glob("*/package.json"))]:
             package = json.loads(path.read_text(encoding="utf-8"))
@@ -159,7 +90,7 @@ def cache_digest(root: Path, scope: str) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scope", choices=["rust", "desktop", "pnpm", "all"])
+    parser.add_argument("scope", choices=["rust", "pnpm", "all"])
     parser.add_argument("--github-output", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]

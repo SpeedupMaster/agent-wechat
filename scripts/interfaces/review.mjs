@@ -21,14 +21,12 @@ export function surface(file) {
   if (file === "interfaces/crates/wechat-hub.txt") return { kind: "crate", title: "Rust crate wechat-hub", packages: ["@agent-wechat/cli"] };
   if (file.startsWith("interfaces/crates/"))
     return { kind: "crate", title: `Rust crate ${file.slice("interfaces/crates/".length, -4)}`, packages: ["@agent-wechat/rust-crates"] };
-  if (file === "interfaces/openclaw/tools.txt") return { kind: "schema", title: "OpenClaw tools", packages: ["@agent-wechat/agent-wechat"] };
-  if (file === "interfaces/openclaw/config.txt") return { kind: "schema", title: "OpenClaw configuration", packages: ["@agent-wechat/agent-wechat"] };
   if (file === "interfaces/storage/account.txt") return { kind: "sql", title: "Account store schema", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/storage/registry.txt") return { kind: "sql", title: "Registry schema", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/http/routes.txt") return { kind: "http", title: "HTTP API", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/http/calls-websocket.txt") return { kind: "ws", title: "Calls WebSocket", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/http/events.txt") return { kind: "events", title: "Event log", packages: ["@agent-wechat/cli"] };
-  if (file === "interfaces/ui/routes.txt") return { kind: "routes", title: "UI routes", packages: ["@agent-wechat/desktop"] };
+  if (file === "interfaces/ui/routes.txt") return { kind: "routes", title: "UI routes", packages: ["@agent-wechat/cli"] };
   // Retired listing, kept so the PR that deletes it (and PRs based before that) report warnings, not breaking changes.
   if (file === "interfaces/ui/scenes.txt") return { kind: "scenes", title: "UI scenes (retired listing)", packages: [] };
   return { kind: "other", title: file, packages: [] };
@@ -462,7 +460,7 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
     for (const report of changed) {
       for (const pkg of report.surface.packages) {
         const bump = changesets.get(pkg);
-        const fixedGroup = ["@agent-wechat/cli", "@agent-wechat/agent-wechat", "@agent-wechat/desktop"];
+        const fixedGroup = ["@agent-wechat/cli"];
         const covered = bump ?? (fixedGroup.includes(pkg) ? fixedGroup.map((p) => changesets.get(p)).find(Boolean) : undefined);
         if (!covered) warnings.push(`${report.surface.title} changed but no changeset names \`${pkg}\`.`);
         else if (report.result.breaking.length && covered !== "major")

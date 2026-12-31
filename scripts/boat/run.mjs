@@ -117,7 +117,7 @@ export function resolvePreset(presetName, rustToolchain) {
       `cargo +${rustToolchain} clippy --workspace --all-targets --locked --manifest-path ${manifest} -- -D warnings`,
     "rust-build": "pnpm native:build",
     "rust-test": rustTest,
-    ts: "pnpm build && pnpm typecheck && pnpm --filter @agent-wechat/agent-wechat test",
+    ts: "pnpm build && pnpm typecheck && pnpm -r --if-present test",
     verify:
       `cargo +${rustToolchain} fmt --all --check --manifest-path ${manifest} && ` +
       `cargo +${rustToolchain} clippy --workspace --all-targets --locked --manifest-path ${manifest} -- -D warnings && ` +
@@ -484,7 +484,7 @@ Presets:
   rust-lint     rust-fmt + rust-clippy
   rust-build    pnpm native:build
   rust-test     cargo nextest run --workspace --locked --profile ci + cargo test --doc (tmpfs TMPDIR)
-  ts            pnpm build && pnpm typecheck && pnpm --filter @agent-wechat/agent-wechat test
+  ts            pnpm build && pnpm typecheck && pnpm -r --if-present test
   verify        rust-lint + rust-test + generate-types --check + interfaces --check
 
 Options:

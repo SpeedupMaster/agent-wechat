@@ -106,18 +106,6 @@ Use `--data-dir PATH` or `--server-config FILE` to check a non-default folder, a
 **Cause:** WeChat may or may not have received the message.
 **Fix:** Check the chat on your phone before sending again. See [Sends and recovery](/how-it-works/sends/).
 
-## OpenClaw
-
-### The agent never replies
-
-**Cause:** `dmPolicy` and `groupPolicy` both default to `disabled`. Or the sender isn't in `allowFrom`, or in a group they didn't @mention you.
-**Fix:** Set the policies and lists as described in [Which chats the agent answers](/openclaw/access/). Then check the Gateway log for token errors.
-
-### Messages stay unread
-
-**Cause:** This is expected for ignored messages and with `readPolicy: "never"`. With `on_model_dispatch`, read receipts follow the strict mode rules.
-**Fix:** To change when messages are marked read, see [strict mode](/openclaw/read-receipts/#strict-mode).
-
 ## Reporting a bug
 
 Include `wx --json version`, `wx accounts status`, and what you ran. Remove tokens, phone numbers and message content first. [Open an issue](https://github.com/thisnick/agent-wechat/issues).

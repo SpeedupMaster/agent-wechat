@@ -9,7 +9,6 @@ import { publicPackages } from "./policy.mjs";
 
 const packages = [
   ...publicPackages.map(([directory, name]) => ({ directory, name, private: false })),
-  { directory: "packages/desktop", name: "@agent-wechat/desktop", private: true },
   // The Rust libraries share the application version, so a library-only change still has notes.
   // Library versions cut before they joined the fixed group differ and have no entry for this release.
   { ...cratePackage, private: true, optional: true },
@@ -73,8 +72,7 @@ export async function renderReleaseNotes({ root = process.cwd(), version, existi
     if (entry) sections.push(`## ${name} ${version}\n\n${entry}`);
   }
   if (!sections.length) throw new Error("Versioned package changelogs contain no release notes; run Changesets versioning first");
-  const managed =
-    sections.join("\n\n") + "\n\nNative assets and desktop installers are published on GitHub; npm publication and deployment are separate release steps.";
+  const managed = sections.join("\n\n") + "\n\nNative assets are published on GitHub; npm publication and deployment are separate release steps.";
   return mergeReleaseNotes(existing, managed);
 }
 

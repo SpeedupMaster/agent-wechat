@@ -232,8 +232,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/M
 - `provider` 表示文字由谁生成。保存在微信 Profile 中的文字会显示为 `wechat`，因为目前微信自身的转写是唯一保存到该处的来源。请接受你不认识的值。
 - `status` 为 `done`，或在没有文字时为 `failed`。若微信未识别到语音，请求会成功返回，`status` 为 `failed`，`text` 为空。若某次尝试出错，请求会返回错误，消息也会保存为 `failed`，因此保存的 `failed` 可能表示以上两种情况之一。出错后可以再次请求。对于没有语音内容的语音消息，Daemon 会直接重复之前的结果，而不再询问微信，直到其重启或账号断开连接。
 
-OpenClaw 不使用此功能：它会使用你在那里设置的[提供方](/openclaw/media/)转写语音消息。
-
 ## 批量下载消息 \{#download-multiple-messages}
 
 一次最多可下载 100 条所选消息，包括图片、视频、文件、语音消息、表情、文本消息、链接、位置和名片。只选一条消息时，会直接保存为原始文件；选择两条或更多消息时，则以 ZIP 压缩包的形式下载，其中包含 `messages.txt`（选中文本消息时）、按序编号的附件和 `manifest.json`。默认请求原文件；如果原文件缺失或已过期，会自动改用可用的最佳副本。

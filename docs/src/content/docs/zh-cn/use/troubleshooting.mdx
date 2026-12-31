@@ -107,18 +107,6 @@ OK      media_tools      FFmpeg and FFprobe available
 **原因：** 微信可能收到了这条消息，也可能没有收到。
 **解决：** 重新发送之前，请先在手机上查看这个聊天。请参阅[发送与恢复](/how-it-works/sends/)。
 
-## OpenClaw \{#openclaw}
-
-### 智能体从不回复 \{#the-agent-never-replies}
-
-**原因：** `dmPolicy` 和 `groupPolicy` 默认都是 `disabled`。或者发送者不在 `allowFrom` 中，或者在群聊中没有 @ 你。
-**解决：** 按[智能体回复哪些聊天](/openclaw/access/)中的说明设置策略和名单。然后检查 Gateway 日志中是否有令牌错误。
-
-### 消息一直未读 \{#messages-stay-unread}
-
-**原因：** 对于被忽略的消息，以及设置了 `readPolicy: "never"` 的情况，这是正常现象。使用 `on_model_dispatch` 时，已读回执遵循严格模式的规则。
-**解决：** 如需更改消息被标为已读的时机，请参阅[严格模式](/openclaw/read-receipts/#strict-mode)。
-
 ## 反馈问题 \{#reporting-a-bug}
 
 请附上 `wx --json version`、`wx accounts status` 的输出，以及你运行过的命令。请先删除令牌、手机号和消息内容。[提交 Issue](https://github.com/thisnick/agent-wechat/issues)。

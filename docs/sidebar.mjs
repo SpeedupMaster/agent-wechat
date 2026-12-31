@@ -14,7 +14,7 @@ export const sidebar = [
   {
     label: "Get started",
     translations: { "zh-CN": "开始使用" },
-    items: ["start/requirements", "start/desktop", "start/install", "start/connect", "start/openclaw", "start/openclaw-modes", "start/run", "start/remote"],
+    items: ["start/requirements", "start/install", "start/connect", "start/run", "start/remote"],
   },
   {
     label: "Use it",
@@ -33,11 +33,6 @@ export const sidebar = [
       "use/migrate",
       "use/troubleshooting",
     ],
-  },
-  {
-    label: "OpenClaw agents",
-    translations: { "zh-CN": "OpenClaw 智能体" },
-    items: ["openclaw/tools", "openclaw/access", "openclaw/read-receipts", "openclaw/media", "openclaw/stickers", "openclaw/calling", "openclaw/call-memory"],
   },
   {
     label: "Build on the API",
@@ -66,8 +61,6 @@ export const sidebar = [
       { label: "HTTP API resources", translations: { "zh-CN": "HTTP API 资源" }, autogenerate: "reference/http" },
       "reference/calls-websocket",
       "reference/configuration",
-      "reference/openclaw-config",
-      "reference/openclaw-tools",
       "reference/rust-crates",
     ],
   },

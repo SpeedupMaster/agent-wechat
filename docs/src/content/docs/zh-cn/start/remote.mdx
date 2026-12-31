@@ -56,11 +56,6 @@ wx status
 `wx status` 会显示服务器的健康状况和身份。如果服务器使用私有证书，可以给命令加上 `--ca-cert-file /path/to/certificate.pem`，让它在这次运行中信任该证书。
 
 </TabItem>
-<TabItem label="OpenClaw">
-
-使用[外部模式](/start/openclaw-modes/)：Gateway 连接到你自己运行的 Daemon。把 `native.mode` 设为 `external`，把 `native.endpoint` 设为 Daemon 的 `https://` 地址。通过 `native.token` 以密钥引用的方式传入令牌，例如环境变量。令牌需要 `read`、`media`、`send` 和 `login`；除非 `readPolicy` 为 `never`，否则还需要 `read-state`。参见 [OpenClaw 设置](/reference/configuration/#openclaw)。
-
-</TabItem>
 </Tabs>
 
 ## 3. 检查是否可用 \{#3-check-it-works}
@@ -76,5 +71,4 @@ wx accounts list
 - **限定每个令牌的范围。** 只给客户端它会用到的账号和权限范围。用 `wx tokens revoke TOKEN_ID` 吊销令牌。
 - **不要把端口暴露到公网。** 让 Daemon 只绑定到 localhost 或你的 tailnet，不要在路由器或云防火墙上转发它的端口。
 - **令牌不是微信登录。** 吊销令牌不会让账号退出登录。
-- **桌面应用把密钥保存在系统钥匙串中。** 单独安装的 CLI 不会读取它们，而且 `wx tokens create` 需要所有者令牌。对于由桌面应用托管的 Hub，请使用**设置 → 导出 CLI 密钥**（[桌面应用](/start/desktop/#connect-wx-to-the-app)），并在应用的设置中打开**允许其他设备通过 HTTPS 访问**，以便从其他机器访问。
 </Aside>

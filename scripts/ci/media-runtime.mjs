@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Use the desktop's pinned helpers for native simulator media checks as well.
+// Download pinned ffmpeg/ffprobe helpers for native simulator media checks and UI journeys.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -9,7 +9,7 @@ import { EOL } from "node:os";
 const directory = process.argv[2];
 if (!directory) throw new Error("Usage: scripts/ci/media-runtime.mjs OUTPUT_DIRECTORY");
 const platform = `${process.platform}-${process.platform === "win32" ? "x64" : process.arch}`;
-const assets = JSON.parse(await readFile(new URL("../../packages/desktop/media-assets.json", import.meta.url), "utf8"));
+const assets = JSON.parse(await readFile(new URL("./media-assets.json", import.meta.url), "utf8"));
 const output = resolve(directory);
 await mkdir(output, { recursive: true });
 for (const name of ["ffmpeg", "ffprobe"]) {

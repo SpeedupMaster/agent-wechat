@@ -46,36 +46,6 @@ version.workspace = true
 [dependencies]
 serde.workspace = true
 ''')
-        self.desktop_manifest = self.write("packages/desktop/src-tauri/Cargo.toml", '''
-[package]
-name = "agent-wechat-desktop"
-version = "1.0.0-beta.8"
-[workspace]
-[dependencies]
-tauri = "2"
-wx = { path = "../../native-client-rust/crates/wx", version = "=1.0.0-beta.8" }
-''')
-        self.desktop_lock = self.write("packages/desktop/src-tauri/Cargo.lock", '''
-version = 4
-[[package]]
-name = "agent-wechat-desktop"
-version = "1.0.0-beta.8"
-dependencies = ["tauri", "wx"]
-[[package]]
-name = "wx"
-version = "1.0.0-beta.8"
-dependencies = ["serde"]
-[[package]]
-name = "tauri"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "desktop-fixture"
-[[package]]
-name = "serde"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fixture"
-''')
         self.write("package.json", '{"name":"workspace","version":"1.0.0"}')
         self.package = self.write("packages/cli/package.json", '{"name":"cli","version":"1.0.0","engines":{"node":">=24"}}')
         self.write("pnpm-lock.yaml", 'lockfileVersion: "9.0"\n')
@@ -147,34 +117,6 @@ wechat-platform = { path = "../wechat-platform", version = "=1.0.0-beta.8" }
         self.assertNotEqual(before, changed)
         self.write(".npmrc", "ignore-scripts=true\n")
         self.assertNotEqual(changed, cache_digest(self.root, "pnpm"))
-
-    def test_desktop_release_reuses_dependencies_across_version_bumps(self):
-        before = cache_digest(self.root, "desktop")
-        for path in [self.manifest, self.lock, self.desktop_manifest, self.desktop_lock]:
-            path.write_text(path.read_text().replace("1.0.0-beta.8", "1.0.0-beta.9"))
-        self.assertEqual(before, cache_digest(self.root, "desktop"))
-        self.write("packages/desktop/src-tauri/src/main.rs", 'fn main() {}\n')
-        self.assertEqual(before, cache_digest(self.root, "desktop"))
-
-    def test_desktop_dependency_and_path_dep_changes_invalidate_cache(self):
-        before = cache_digest(self.root, "desktop")
-        self.desktop_lock.write_text(
-            self.desktop_lock.read_text().replace('version = "2.0.0"', 'version = "2.0.1"')
-        )
-        after_lock = cache_digest(self.root, "desktop")
-        self.assertNotEqual(before, after_lock)
-        # Workspace dependency inheritance used by desktop path deps invalidates desktop cache.
-        self.manifest.write_text(
-            self.manifest.read_text().replace('serde = "1"', 'serde = { version = "1", features = ["derive"] }')
-        )
-        after_ws = cache_digest(self.root, "desktop")
-        self.assertNotEqual(after_lock, after_ws)
-        self.write("packages/desktop/src-tauri/.cargo/config.toml", '[build]\njobs = 4\n')
-        self.assertNotEqual(after_ws, cache_digest(self.root, "desktop"))
-
-    def test_real_repository_desktop_digest(self):
-        digest = cache_digest(REPO_ROOT, "desktop")
-        self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
 
 class WorkflowCacheSharingTest(unittest.TestCase):
@@ -293,27 +235,6 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         for wf_name in ("native-release.yml", "native-image.yml"):
             self.assertNotIn("cache-to:", self.read_workflow(wf_name), wf_name)
 
-        # Desktop uses lockfile-keyed desktop-v4 via ./.github/actions/rust-cache and
-        # skips all cache writes on release-only ARM64 targets.
-        desktop = self.read_workflow("desktop.yml")
-        self.assertNotIn("desktop-v3-", desktop)
-        self.assertIn("python scripts/ci/cache-key.py desktop --github-output", desktop)
-        self.assertIn("key-prefix: desktop-v4-", desktop)
-        self.assertIn("lockfile-hash: ${{ steps.cache-key.outputs.desktop }}", desktop)
-        self.assertIn(
-            "save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
-            " && !inputs.release && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}",
-            desktop,
-        )
-        self.assertIn(
-            "cache: ${{ matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' && 'pnpm' || '' }}",
-            desktop,
-        )
-        self.assertIn(
-            "save: ${{ github.ref == 'refs/heads/main' && !inputs.release && matrix.platform != 'linux-arm64' }}",
-            desktop,
-        )
-
         if yaml is not None:
             pd = yaml.safe_load(self.read_workflow("native-portable.yml"))
             pt_cache = next(
@@ -340,7 +261,6 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         workflows = REPO_ROOT / ".github/workflows"
         self.assertFalse((workflows / "native-distribution.yml").exists())
         expected = [
-            "openclaw-smoke.yml",
             "native-dist-linux.yml",
             "native-dist-windows.yml",
             "native-dist-macos.yml",
@@ -367,7 +287,6 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             "native-dist-linux.yml",
             "native-dist-windows.yml",
             "native-dist-macos.yml",
-            "openclaw-smoke.yml",
         ):
             text = self.read_workflow(name)
             self.assertNotIn("scripts/ci/**", text, name)
@@ -379,9 +298,6 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             self.assertIn("'!packages/native-client-rust/**/tests/**'", text, name)
             self.assertIn("'!packages/native-client-rust/**/*_tests.rs'", text, name)
             self.assertIn("'!packages/native-client-rust/**/tests.rs'", text, name)
-            self.assertIn("'!packages/client-ui/scenes/**'", text, name)
-            self.assertIn("'!packages/client-ui/scripts/**'", text, name)
-            self.assertIn("'!packages/client-ui/journeys/**'", text, name)
             if yaml is not None:
                 data = yaml.safe_load(text)
                 on_block = data.get("on") or data.get(True)
@@ -462,55 +378,22 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             self.assertEqual(wd["jobs"]["portable-release"]["with"]["windows_mode"], "release")
             self.assertEqual(wd["jobs"]["portable-tests"]["with"]["windows_mode"], "tests")
             self.assertEqual(wd["jobs"]["portable-tests"]["permissions"]["actions"], "read")
-            self.assertEqual(wd["jobs"]["desktop"]["needs"], ["changes", "portable-release"])
 
             md = yaml.safe_load(macos_dist)
             self.assertEqual(md["jobs"]["portable"]["with"]["platforms"], "macos")
-            self.assertEqual(md["jobs"]["desktop"]["with"]["platforms"], "macos-arm64")
         else:
             self.assertIn("--skip retention::tests::", portable)
             self.assertIn("windows_mode: release", windows_dist)
             self.assertIn("windows_mode: tests", windows_dist)
 
-    def test_desktop_platforms_concurrency_and_release_macos_sequencing(self):
-        desktop = self.read_workflow("desktop.yml")
+    def test_release_macos_and_windows_sequencing(self):
         release = self.read_workflow("native-release.yml")
-        self.assertIn("${{ inputs.platforms || 'all' }}", desktop)
-        self.assertIn("toJSON(inputs.run_format) != 'false'", desktop)
         if yaml is not None:
-            dd = yaml.safe_load(desktop)
-            self.assertIn("inputs.platforms", dd["concurrency"]["group"])
-            for job_id in (
-                "build-macos-arm64",
-                "build-windows-x64",
-                "build-linux-x64",
-                "build-windows-arm64",
-                "build-linux-arm64",
-            ):
-                self.assertIn("inputs.platforms", str(dd["jobs"][job_id].get("if", "")))
-
             rd = yaml.safe_load(release)
             self.assertEqual(rd["jobs"]["portable-macos"]["with"]["platforms"], "macos")
             self.assertEqual(rd["jobs"]["portable-windows"]["with"]["platforms"], "windows")
-            self.assertEqual(rd["jobs"]["desktop"]["with"]["platforms"], "non-macos")
-            self.assertEqual(rd["jobs"]["desktop"]["with"]["run_format"], True)
-            self.assertEqual(
-                rd["jobs"]["desktop"]["with"]["native_artifact_jobs"],
-                "build, portable-windows / build",
-            )
-            self.assertEqual(
-                rd["jobs"]["desktop-macos"]["needs"],
-                ["plan", "reserve-tag", "portable-macos"],
-            )
-            self.assertEqual(rd["jobs"]["desktop-macos"]["with"]["platforms"], "macos-arm64")
-            self.assertEqual(rd["jobs"]["desktop-macos"]["with"]["run_format"], False)
-            self.assertEqual(
-                rd["jobs"]["desktop-macos"]["with"]["native_artifact_jobs"],
-                "portable-macos / build",
-            )
             self.assertIn("portable-macos", rd["jobs"]["prepare"]["needs"])
             self.assertIn("portable-windows", rd["jobs"]["prepare"]["needs"])
-            self.assertIn("desktop-macos", rd["jobs"]["prepare"]["needs"])
 
     def test_native_client_ts_smoke_fast_path(self):
         native = self.read_workflow("native-client.yml")
@@ -525,7 +408,6 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             self.assertIn("scripts/smoke/simulator.mjs", runs)
             self.assertIn("scripts/generate-types.sh --check", runs)
             self.assertIn("pnpm client:smoke", runs)
-            self.assertIn("scripts/smoke/calls-api.mjs", runs)
 
     def test_reusable_workflow_caller_permissions_cover_callees(self):
         if yaml is None:

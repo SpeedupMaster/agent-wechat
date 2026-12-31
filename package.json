@@ -2,7 +2,7 @@
   "name": "agent-wechat",
   "version": "0.1.0",
   "license": "MIT",
-  "description": "Standalone native WeChat daemon, CLI and OpenClaw channel",
+  "description": "Standalone native WeChat daemon and CLI",
   "private": true,
   "type": "module",
   "scripts": {

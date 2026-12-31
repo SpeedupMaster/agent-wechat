@@ -2,11 +2,6 @@ name: Native distribution · Linux
 on:
   pull_request:
     paths:
-      - 'packages/desktop/**'
-      - 'packages/client-ui/**'
-      - '!packages/client-ui/scenes/**'
-      - '!packages/client-ui/scripts/**'
-      - '!packages/client-ui/journeys/**'
       - 'packages/native-client-rust/**'
       - '!packages/native-client-rust/**/tests/**'
       - '!packages/native-client-rust/**/*_tests.rs'
@@ -14,7 +9,6 @@ on:
       - 'rust-toolchain.toml'
       - 'packages/cli/**'
       - 'packages/shared/**'
-      - 'packages/openclaw-extension/test/smoke/host.mjs'
       - 'scripts/ci/cache-key*.py'
       - 'scripts/ci/apt-reuse.py'
       - 'scripts/ci/artifact.mjs'
@@ -29,7 +23,6 @@ on:
       - 'deploy/native/**'
       - '.github/workflows/native-dist-linux.yml'
       - '.github/workflows/native-release.yml'
-      - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
       - '.github/actions/rust-cache/**'
       - 'package.json'
@@ -49,16 +42,12 @@ on:
       - 'packages/native-client-rust/Cargo.toml'
       - 'packages/native-client-rust/crates/*/Cargo.toml'
       - 'packages/native-client-rust/**/.cargo/config*'
-      - 'packages/desktop/src-tauri/Cargo.lock'
-      - 'packages/desktop/src-tauri/Cargo.toml'
-      - 'packages/desktop/src-tauri/.cargo/config*'
       - 'rust-toolchain.toml'
       - '.cargo/config*'
       - 'deploy/native/Dockerfile'
       - 'scripts/ci/cache-key*.py'
       - 'scripts/ci/apt-reuse.py'
       - '.github/workflows/native-dist-linux.yml'
-      - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
       - '.github/actions/rust-cache/**'
   schedule:
@@ -80,11 +69,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Main-branch runs exist to fill the caches, so they build both Linux
-    # release and Linux desktop targets.
+    # Main-branch runs exist to fill the caches, so they build the Linux release target.
     outputs:
       native: ${{ github.event_name != 'pull_request' || steps.filter.outputs.native == 'true' }}
-      desktop: ${{ github.event_name != 'pull_request' || steps.filter.outputs.desktop == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -100,7 +87,6 @@ jobs:
               - '!packages/native-client-rust/**/*_tests.rs'
               - '!packages/native-client-rust/**/tests.rs'
               - 'packages/cli/**'
-              - 'packages/openclaw-extension/test/smoke/host.mjs'
               - 'rust-toolchain.toml'
               - 'scripts/release/build*'
               - 'scripts/release/manifest.mjs'
@@ -120,37 +106,6 @@ jobs:
               - 'pnpm-workspace.yaml'
               - '.cargo/config*'
               - '.dockerignore'
-            desktop:
-              - 'deploy/native/Dockerfile'
-              - 'scripts/release/build.sh'
-              - 'scripts/release/manifest.mjs'
-              - '.github/workflows/native-release.yml'
-              - 'packages/desktop/**'
-              - 'packages/client-ui/**'
-              - '!packages/client-ui/scenes/**'
-              - '!packages/client-ui/scripts/**'
-              - '!packages/client-ui/journeys/**'
-              - 'packages/shared/**'
-              - 'packages/native-client-rust/**'
-              - '!packages/native-client-rust/**/tests/**'
-              - '!packages/native-client-rust/**/*_tests.rs'
-              - '!packages/native-client-rust/**/tests.rs'
-              - 'packages/cli/**'
-              - 'scripts/ci/cache-key*.py'
-              - 'scripts/ci/apt-reuse.py'
-              - 'scripts/ci/artifact.mjs'
-              - 'scripts/ci/wait-artifact.mjs'
-              - '.github/workflows/desktop.yml'
-              - '.github/actions/apt-install/**'
-              - '.github/actions/rust-cache/**'
-              - '.github/workflows/native-dist-linux.yml'
-              - 'rust-toolchain.toml'
-              - 'package.json'
-              - '.node-version'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
-              - 'turbo.json'
-              - '.cargo/config*'
 
   package:
     needs: changes
@@ -176,7 +131,6 @@ jobs:
         id: buildx
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @agent-wechat/cli... build
-      - run: pnpm --filter @agent-wechat/agent-wechat... build
       - name: Build the native release executable
         uses: docker/build-push-action@v7.4.0
         with:
@@ -204,10 +158,6 @@ jobs:
           python3 packages/native-client-rust/scripts/cli-smoke.py "artifacts/native/wx-v${VERSION}-linux-${{ matrix.arch }}-gnu"
           python3 packages/native-client-rust/scripts/cli-fixture-test.py "artifacts/native/wx-v${VERSION}-linux-${{ matrix.arch }}-gnu"
           python3 packages/native-client-rust/scripts/export-smoke.py "artifacts/native/wx-v${VERSION}-linux-${{ matrix.arch }}-gnu"
-      - name: Validate real managed/external OpenClaw hosting without account credentials
-        run: |
-          VERSION=$(node -p "require('./packages/cli/package.json').version")
-          node --experimental-strip-types packages/openclaw-extension/test/smoke/host.mjs "artifacts/native/wx-v${VERSION}-linux-${{ matrix.arch }}-gnu"
       - name: Build standalone image without publishing or starting a service
         uses: docker/build-push-action@v7.4.0
         with:
@@ -235,19 +185,3 @@ jobs:
           name: native-validation-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
-
-  desktop:
-    needs: [changes, package]
-    permissions:
-      contents: read
-      id-token: write
-      actions: read
-    if: >-
-      !cancelled() && needs.changes.outputs.desktop == 'true' &&
-      (needs.package.result == 'success' || needs.package.result == 'skipped')
-    uses: ./.github/workflows/desktop.yml
-    with:
-      platforms: linux-x64
-      run_format: true
-      native_artifact_prefix: ${{ needs.changes.outputs.native == 'true' && 'native-validation' || '' }}
-      native_artifact_jobs: package

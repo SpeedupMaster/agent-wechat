@@ -24,8 +24,6 @@ on:
       - 'scripts/smoke/pin-star.mjs'
       - 'scripts/smoke/soak*.mjs'
       - '.github/workflows/soak.yml'
-      - 'scripts/smoke/calls-api.mjs'
-      - 'packages/openclaw-extension/src/calls*'
       - 'packages/client-ui/**'
       - '.node-version'
       - 'pnpm-lock.yaml'
@@ -116,9 +114,7 @@ jobs:
               - '.github/actions/rust-cache/**'
             ts_smoke:
               - 'packages/client-ui/**'
-              - 'packages/openclaw-extension/src/calls*'
               - 'packages/shared/src/native*'
-              - 'scripts/smoke/calls-api.mjs'
               - '.node-version'
               - 'pnpm-lock.yaml'
 
@@ -352,15 +348,11 @@ jobs:
       - name: Install browser-client test dependencies
         if: matrix.suite == 'test' && env.SIMULATOR_CHECKS == 'true' && (runner.arch == 'X64' || github.event_name != 'pull_request')
         working-directory: .
-        run: pnpm install --frozen-lockfile --filter @agent-wechat/client-ui... --filter @agent-wechat/agent-wechat...
+        run: pnpm install --frozen-lockfile --filter @agent-wechat/client-ui...
       - name: Exercise the connected session and UI launcher with synthetic accounts
         if: matrix.suite == 'test' && env.SIMULATOR_CHECKS == 'true' && (runner.arch == 'X64' || github.event_name != 'pull_request')
         working-directory: .
         run: pnpm client:smoke
-      - name: Exercise calling through the real API, SDK, CLI and fake voice provider
-        if: matrix.suite == 'test' && env.SIMULATOR_CHECKS == 'true' && (runner.arch == 'X64' || github.event_name != 'pull_request')
-        working-directory: .
-        run: node --experimental-strip-types scripts/smoke/calls-api.mjs
 
       - name: Exercise interactive conference CLI with isolated generated audio
         if: matrix.suite == 'test' && runner.arch == 'X64' && env.SIMULATOR_CHECKS == 'true'
@@ -444,10 +436,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - name: Install browser-client test dependencies
         working-directory: .
-        run: pnpm install --frozen-lockfile --filter @agent-wechat/client-ui... --filter @agent-wechat/agent-wechat...
+        run: pnpm install --frozen-lockfile --filter @agent-wechat/client-ui...
       - name: Exercise the connected session and UI launcher with synthetic accounts
         working-directory: .
         run: pnpm client:smoke
-      - name: Exercise calling through the real API, SDK, CLI and fake voice provider
-        working-directory: .
-        run: node --experimental-strip-types scripts/smoke/calls-api.mjs

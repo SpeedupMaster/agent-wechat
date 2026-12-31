@@ -33,11 +33,9 @@ export const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const ui = {
   locales: "packages/client-ui/locales",
   code: ["packages/client-ui/src"],
-  // The desktop app reads `desktopShell.*` and keys it shares with the UI from the same catalogs.
-  desktopCode: ["packages/desktop/src-tauri/src"],
+  desktopCode: [],
   registries: {
     "packages/client-ui/src/i18n.ts": /tag: "([^"]+)"/g,
-    "packages/desktop/src-tauri/src/i18n.rs": /\(\s*"([^"]+)",\s*include_str!/g,
   },
 };
 
