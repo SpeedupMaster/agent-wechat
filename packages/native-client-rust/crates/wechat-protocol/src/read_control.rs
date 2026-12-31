@@ -69,7 +69,7 @@ pub fn parse_remote_thread_read(
 }
 
 /// Project only the shared unread component for the strict own-to-peer entry
-/// form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer
+/// form. The official Linux client uses the outer
 /// AddMsg time. Session preparation, recent handling and observers stay pending.
 /// A phone sends message ID 0 when the chat's last entry has no server ID.
 pub fn parse_remote_thread_entry_read(
@@ -163,7 +163,7 @@ pub fn parse_remote_moment_notices_read(
 /// opcode 9 control whose function name is `MomentsTimelineStatus`.
 ///
 /// `<arg>` is empty or holds one or two comma-separated canonical decimal
-/// `u32` values. Matching the official Linux 4.1.13.26 client (`0x61fb210`),
+/// `u32` values. Matching the official Linux client,
 /// positive candidates in `1..=0x7fff_fffe` are accepted, favoring the first
 /// usable value and falling back to the second; when `<arg>` is empty or
 /// neither value is in range, `up_to` uses the outer `AddMessage.created_at`.

@@ -8,6 +8,25 @@ const MEDIA_PREFIX: &str = "received-media:";
 /// Largest Favorites picture downloaded automatically when an item is shown (5 MiB),
 /// matching the official client's threshold.
 const FAVORITE_IMAGE_AUTO_DOWNLOAD_LIMIT: u64 = 5 * 1024 * 1024;
+/// Maximum age (24 hours) of a non-live catch-up message whose attachments are
+/// auto-downloaded on native WeChat reconnects without re-fetching old history.
+const NATIVE_CATCHUP_AUTO_DOWNLOAD_MAX_AGE_SECS: i64 = 24 * 3_600;
+
+pub(super) fn allow_auto_download_for_origin(
+    native_upstream: bool,
+    origin: &str,
+    wire_created_at: i64,
+    now_unix: i64,
+) -> bool {
+    if origin == "profile_import" {
+        return false;
+    }
+    if !native_upstream || origin == "live" {
+        return true;
+    }
+    wire_created_at > 0
+        && now_unix.saturating_sub(wire_created_at) <= NATIVE_CATCHUP_AUTO_DOWNLOAD_MAX_AGE_SECS
+}
 
 pub(super) fn advertised_length(plan: &DownloadPlan) -> Option<u64> {
     match plan {
@@ -65,6 +84,16 @@ struct PendingMedia {
 }
 
 impl Core {
+    pub(crate) fn should_auto_download_received_media(
+        &self,
+        origin: &str,
+        wire_created_at: i64,
+    ) -> bool {
+        let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
+        let now_unix = i64::try_from(wechat_store::unix_seconds()).unwrap_or(i64::MAX);
+        allow_auto_download_for_origin(native, origin, wire_created_at, now_unix)
+    }
+
     pub(crate) fn queue_received_media(&self, account: &str, message: &str) -> Result<()> {
         let assets = match self.media_assets_for_auto_queue(account, message) {
             Ok(assets) => assets,
@@ -353,5 +382,26 @@ mod tests {
             ),
             limit
         ));
+    }
+
+    #[test]
+    fn native_auto_download_allows_recent_reconnect_catchup_and_skips_old_or_imported_history() {
+        let now = 1_800_000_000;
+        let max_age = NATIVE_CATCHUP_AUTO_DOWNLOAD_MAX_AGE_SECS;
+        let check = allow_auto_download_for_origin;
+        // Imported profile rows never trigger CDN fetches on any upstream.
+        assert!(!check(true, "profile_import", now, now));
+        assert!(!check(false, "profile_import", now, now));
+        // Live messages always allow auto-download.
+        assert!(check(true, "live", now - 999_999, now));
+        // Recent reconnect catch-up messages (up to 24h old, or slightly ahead on clock skew) allow auto-download.
+        assert!(check(true, "catchup", now - 300, now));
+        assert!(check(true, "catchup", now - max_age, now));
+        assert!(check(true, "catchup", now + 30, now));
+        // Old backlog catch-up (>24h) or missing timestamp does not trigger historical CDN bursts on native WeChat.
+        assert!(!check(true, "catchup", now - max_age - 1, now));
+        assert!(!check(true, "catchup", 0, now));
+        // Simulator keeps deterministic synthetic-timestamp behavior.
+        assert!(check(false, "catchup", 100, now));
     }
 }

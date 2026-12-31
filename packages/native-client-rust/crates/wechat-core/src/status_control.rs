@@ -5,8 +5,7 @@ use anyhow::{ensure, Context, Result};
 use wechat_error::codes;
 use wechat_protocol::wire::AddMessage;
 
-/// Status IDs with a handler in Linux x64 4.1.13.26: constructor 0x6202080
-/// inserts exactly these ten entries from table 0xa8b0ec0.
+/// Status operation IDs with a registered handler in the supported Linux client.
 const REGISTERED_OPERATIONS: [u32; 10] = [1, 2, 4, 5, 7, 9, 11, 13, 14, 21];
 /// Ops one control may carry before it stays blocked as oversized.
 const MAX_OPERATIONS: usize = 64;
@@ -47,8 +46,8 @@ fn ordinary(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
 
 /// The IDs of a control whose every op lacks a registered handler.
 ///
-/// Linux x64 4.1.13.26's parser 0x61fc800 walks the `op` children of `msg`
-/// and converts each `id` with a default of zero. Lookup 0x61fe220 returns a
+/// The official Linux client walks the `op` children of `msg` and converts
+/// each `id` with a default of zero. Handler lookup returns a
 /// null handler for an absent ID, and the dispatcher advances to the next op
 /// without calling one; the parser itself writes no account state. Type 51
 /// bypasses the message writers, so such a control has no local effect,

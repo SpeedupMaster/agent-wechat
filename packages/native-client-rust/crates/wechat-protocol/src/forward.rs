@@ -221,8 +221,7 @@ pub fn app_msg_send_request_with_source(
         Some(value) if !value.is_empty() => Some(hex32(value)?),
         _ => None,
     };
-    let effective_source = msg_source.unwrap_or(crate::wire::DEFAULT_MSG_SOURCE);
-    let app_fields = vec![
+    let mut app_fields = vec![
         p::bytes(1, state.own_username.as_bytes()),
         p::bytes(2, &[]),
         p::uint(3, 0),
@@ -232,11 +231,11 @@ pub fn app_msg_send_request_with_source(
         p::uint(7, u64::from(params.created_at)),
         p::bytes(8, params.client_id.as_bytes()),
         p::int32(10, 1),
-        p::bytes(12, effective_source.as_bytes()),
-        p::bytes(13, &[]),
-        p::bytes(14, &[]),
-        p::bytes(15, &[]),
     ];
+    if let Some(source) = msg_source {
+        app_fields.push(p::bytes(12, source.as_bytes()));
+    }
+    app_fields.extend([p::bytes(13, &[]), p::bytes(14, &[]), p::bytes(15, &[])]);
     let app = p::message(&app_fields)?;
     let mut fields = vec![
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
@@ -786,11 +785,15 @@ mod tests {
         assert!(encoded.ends_with(&[0x2a, 0x00, 0x48, 0x00, 0x50, 0x00, 0x58, 0x02]));
         let app = p::decode(p::data(&p::decode(&encoded).unwrap(), 2).unwrap()).unwrap();
         assert_eq!(p::data(&app, 12).unwrap(), source.as_bytes());
-        // Without a source the request is the existing one.
+        // Without a source the request omits field 12.
+        let without_source = app_msg_send_request_with_source(&state, &params, None).unwrap();
         assert_eq!(
-            app_msg_send_request_with_source(&state, &params, None).unwrap(),
+            without_source,
             app_msg_send_request(&state, &params).unwrap()
         );
+        let plain_outer = p::decode(&without_source).unwrap();
+        let plain_app = p::decode(p::data(&plain_outer, 2).unwrap()).unwrap();
+        assert!(p::optional_data(&plain_app, 12).unwrap().is_none());
         assert!(app_msg_send_request_with_source(&state, &params, Some("")).is_err());
         assert!(app_msg_send_request_with_source(&state, &params, Some("a\0b")).is_err());
     }

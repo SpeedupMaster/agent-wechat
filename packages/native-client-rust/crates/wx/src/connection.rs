@@ -909,7 +909,7 @@ mod tests {
                 Some(PortOwner::DesktopHub {
                     pid: Some(4242),
                     data_dir: Some(PathBuf::from(
-                        "/home/u/.local/share/io.github.thisnick.agent-wechat/hub",
+                        "/home/u/.local/share/io.github.speedupmaster.agent-wechat/hub",
                     )),
                 }),
                 ClassificationOptions::default(),

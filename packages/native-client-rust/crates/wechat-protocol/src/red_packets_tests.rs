@@ -244,7 +244,7 @@ fn receive_reply_parses_fields_and_follows_linux_cover_branching() {
     assert!(!own_group.skips_cover());
     assert!(own_group.can_open());
 
-    // Omitted receiveStatus defaults to 1 (as Linux 0x725faa0 does), so it never enables open.
+    // Omitted receiveStatus defaults to 1, matching the official client, so it never enables open.
     let omitted = decode_receive_response(&reply(
         &[0],
         br#"{"retcode":0,"hbStatus":2,"hbType":0,"timingIdentifier":"T"}"#,

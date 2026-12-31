@@ -124,11 +124,11 @@ fn feedback_prints_repository_and_prefilled_issue_url_without_daemon() {
     let payload: Value = serde_json::from_slice(&json_out.stdout).unwrap();
     assert_eq!(
         payload["repository"],
-        "https://github.com/thisnick/agent-wechat"
+        "https://github.com/SpeedupMaster/agent-wechat"
     );
     let issue_url = payload["issueUrl"].as_str().unwrap();
     assert!(issue_url.starts_with(
-        "https://github.com/thisnick/agent-wechat/issues/new?template=bug_report.yml&environment="
+        "https://github.com/SpeedupMaster/agent-wechat/issues/new?template=bug_report.yml&environment="
     ));
     assert!(!issue_url.contains(temp.path().to_str().unwrap()));
     assert!(payload["environment"]["version"].is_string());
@@ -138,8 +138,8 @@ fn feedback_prints_repository_and_prefilled_issue_url_without_daemon() {
     let human_out = wx_cmd(&home, &xdg, &["feedback"], &[]);
     assert!(human_out.status.success());
     let text = String::from_utf8(human_out.stdout).unwrap();
-    assert!(text.contains("Repository: https://github.com/thisnick/agent-wechat"));
-    assert!(text.contains("Issue URL: https://github.com/thisnick/agent-wechat/issues/new?"));
+    assert!(text.contains("Repository: https://github.com/SpeedupMaster/agent-wechat"));
+    assert!(text.contains("Issue URL: https://github.com/SpeedupMaster/agent-wechat/issues/new?"));
 
     // `--open` is ignored in `--json` mode, even without a graphical display.
     let json_open = Command::new(env!("CARGO_BIN_EXE_wx"))
@@ -158,7 +158,7 @@ fn feedback_prints_repository_and_prefilled_issue_url_without_daemon() {
     let json_open_val: Value = serde_json::from_slice(&json_open.stdout).unwrap();
     assert_eq!(
         json_open_val["repository"],
-        "https://github.com/thisnick/agent-wechat"
+        "https://github.com/SpeedupMaster/agent-wechat"
     );
 
     // `wx --token-stdin feedback` exits 2 (not exit 1 operation_failed).
@@ -185,7 +185,7 @@ fn feedback_prints_repository_and_prefilled_issue_url_without_daemon() {
         assert_eq!(headless_open.status.code(), Some(9));
         let out_text = String::from_utf8(headless_open.stdout).unwrap();
         assert!(
-            out_text.contains("Issue URL: https://github.com/thisnick/agent-wechat/issues/new?")
+            out_text.contains("Issue URL: https://github.com/SpeedupMaster/agent-wechat/issues/new?")
         );
         let err_text = String::from_utf8(headless_open.stderr).unwrap();
         assert!(err_text.contains("could not open browser"));
@@ -412,7 +412,7 @@ async fn send_counting_gating_and_unexpected_error_reporting_work_end_to_end() {
     assert!(notice["message"]
         .as_str()
         .unwrap()
-        .contains("https://github.com/thisnick/agent-wechat"));
+        .contains("https://github.com/SpeedupMaster/agent-wechat"));
     let saved: Value = serde_json::from_slice(&std::fs::read(&prompt_file).unwrap()).unwrap();
     assert_eq!(saved["shown"], true);
 

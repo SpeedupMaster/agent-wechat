@@ -13,7 +13,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! wechat-hub = { git = "https://github.com/thisnick/agent-wechat", tag = "vVERSION" }
+//! wechat-hub = { git = "https://github.com/SpeedupMaster/agent-wechat", tag = "vVERSION" }
 //! ```
 //!
 //! ```no_run
@@ -159,8 +159,8 @@ impl Options {
 
     /// Set the device name reported to WeChat for every login and session renewal on this
     /// daemon. Must be 1 to 100 UTF-8 bytes after trimming and contain no control characters.
-    /// When omitted, the daemon uses the host OS hostname (excluding container IDs and
-    /// `localhost`), falling back to `Linux`.
+    /// When omitted, the daemon uses the host OS hostname (excluding container IDs,
+    /// `localhost` and `Linux`), falling back to a stable per-install `pc-<id>-linux` name.
     pub fn computer_name(mut self, name: impl Into<String>) -> Self {
         self.computer_name = Some(name.into());
         self
@@ -366,9 +366,8 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
             core.configure_profile_format_key(&key[..])?;
         }
         core.configure_session_renewal(options.session_renewal)?;
-        match &options.computer_name {
-            Some(name) => core.configure_computer_name(name)?,
-            None => core.configure_computer_name(&Core::default_computer_name())?,
+        if let Some(name) = &options.computer_name {
+            core.configure_computer_name(name)?;
         }
         core.configure_allow_unsafe_protocol(options.allow_unsafe_protocol);
         let (listener, address, network) = if options.listen.port() == 0 {

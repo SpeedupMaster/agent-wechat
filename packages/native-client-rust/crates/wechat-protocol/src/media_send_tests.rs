@@ -54,29 +54,7 @@ fn metadata_matches_independent_synthetic_wire_vectors() {
         &descriptor(MediaQuality::File, "example&.txt"),
     )
     .unwrap();
-    let file_outer = p::decode(&file).unwrap();
-    let expected_file =
-        p::decode(&hex::decode(expected["fileHex"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(
-        p::data(&file_outer, 1).unwrap(),
-        p::data(&expected_file, 1).unwrap()
-    );
-    assert_eq!(
-        p::data(&file_outer, 5).unwrap(),
-        p::data(&expected_file, 5).unwrap()
-    );
-    let file_app = p::decode(p::data(&file_outer, 2).unwrap()).unwrap();
-    let expected_file_app = p::decode(p::data(&expected_file, 2).unwrap()).unwrap();
-    assert_eq!(
-        p::data(&file_app, 12).unwrap(),
-        crate::wire::DEFAULT_MSG_SOURCE.as_bytes()
-    );
-    for num in [1, 2, 4, 6, 8, 13, 14, 15] {
-        assert_eq!(
-            p::data(&file_app, num).unwrap(),
-            p::data(&expected_file_app, num).unwrap()
-        );
-    }
+    assert_eq!(hex::encode(file), expected["fileHex"]);
     let share_xml = share_xml(
         "synthetic-user",
         "A <title> & preview",
@@ -100,44 +78,30 @@ fn metadata_matches_independent_synthetic_wire_vectors() {
     assert_eq!(p::data(&app, 6).unwrap(), share_xml.as_bytes());
     assert_eq!(p::scalar(&app, 7).unwrap(), 1234567);
     assert_eq!(p::data(&app, 8).unwrap(), b"share-client");
-    assert_eq!(
-        p::data(&app, 12).unwrap(),
-        crate::wire::DEFAULT_MSG_SOURCE.as_bytes()
-    );
+    assert!(p::optional_data(&app, 12).unwrap().is_none());
     assert!(p::optional_data(&outer, 5).unwrap().is_none()); // No file MD5 for a URL share.
-    let src_hex = hex::encode(crate::wire::DEFAULT_MSG_SOURCE.as_bytes());
     let image = UploadedImage {
         original: Some(descriptor(MediaQuality::Original, "image.jpg")),
         standard: descriptor(MediaQuality::Standard, "image.jpg"),
         thumbnail: descriptor(MediaQuality::Thumbnail, "image.jpg"),
     };
-    let expected_image_hex = expected["imageHex"].as_str().unwrap().replacen(
-        "68007a11",
-        &format!("68007232{src_hex}7a11"),
-        1,
-    );
     assert_eq!(
         hex::encode(
             image_send_request(&state, "filehelper", "synthetic_client_id_0001", &image).unwrap()
         ),
-        expected_image_hex
+        expected["imageHex"]
     );
     let video = UploadedVideo {
         video: descriptor(MediaQuality::Video, "video.mp4"),
         thumbnail: descriptor(MediaQuality::Thumbnail, "thumb.jpg"),
         original: None,
     };
-    let expected_video_hex = expected["videoHex"].as_str().unwrap().replacen(
-        "70007a008201",
-        &format!("70007a32{src_hex}8201"),
-        1,
-    );
     assert_eq!(
         hex::encode(
             video_send_request(&state, "filehelper", "synthetic_client_id_0001", &video, 4)
                 .unwrap()
         ),
-        expected_video_hex
+        expected["videoHex"]
     );
     // A note that fits one request keeps the single end-flagged request shape.
     let encoded = [vec![2], b"#!SILK_V3".to_vec(), vec![0; 6]].concat();
@@ -150,13 +114,8 @@ fn metadata_matches_independent_synthetic_wire_vectors() {
     )
     .unwrap();
     assert_eq!((upload.request_count(), upload.is_final()), (1, true));
-    let expected_voice_hex = expected["voiceHex"].as_str().unwrap().replacen(
-        "58006804",
-        &format!("58006232{src_hex}6804"),
-        1,
-    );
     assert_eq!(
         hex::encode(upload.request(&state).unwrap()),
-        expected_voice_hex
+        expected["voiceHex"]
     );
 }

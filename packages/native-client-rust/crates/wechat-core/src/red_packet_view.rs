@@ -226,7 +226,7 @@ pub(super) fn build_detail(
     }
 }
 
-/// Official Linux 4.1.13.26 `openwxhb` refusal precedence (`0x55c23a0`).
+/// Official Linux `openwxhb` refusal precedence.
 pub(super) fn classify_open_refusal(reply: &RedPacketOpenReply) -> Option<OpenRefusal> {
     if !reply.base.result.succeeded() {
         return Some(OpenRefusal {

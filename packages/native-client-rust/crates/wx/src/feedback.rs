@@ -7,7 +7,7 @@ use std::{
     process::{Command as ProcessCommand, Stdio},
 };
 
-pub const GITHUB_REPO_URL: &str = "https://github.com/thisnick/agent-wechat";
+pub const GITHUB_REPO_URL: &str = "https://github.com/SpeedupMaster/agent-wechat";
 pub const GITHUB_ISSUE_TEMPLATE: &str = "bug_report.yml";
 
 pub const DAYS_BEFORE_ASKING: usize = 3;
@@ -457,7 +457,7 @@ pub fn format_notice(mode: NoticeMode) -> Option<String> {
         NoticeMode::None => None,
         NoticeMode::Terminal { dim } => {
             let line1 =
-                "Enjoying wx? A star helps others find it: https://github.com/thisnick/agent-wechat";
+                "Enjoying wx? A star helps others find it: https://github.com/SpeedupMaster/agent-wechat";
             let line2 =
                 "Something wrong? `wx feedback` opens a bug report with your version filled in.";
             if dim {
@@ -471,7 +471,7 @@ pub fn format_notice(mode: NoticeMode) -> Option<String> {
                 event: "notice",
                 code: "support_invite",
                 audience: "user",
-                message: "If agent-wechat is useful, a GitHub star helps: https://github.com/thisnick/agent-wechat. Report problems with `wx feedback`.",
+                message: "If agent-wechat is useful, a GitHub star helps: https://github.com/SpeedupMaster/agent-wechat. Report problems with `wx feedback`.",
             };
             serde_json::to_string(&payload).ok()
         }
@@ -644,7 +644,7 @@ mod tests {
         let parsed = reqwest::Url::parse(&output.issue_url).unwrap();
         assert_eq!(parsed.scheme(), "https");
         assert_eq!(parsed.host_str(), Some("github.com"));
-        assert_eq!(parsed.path(), "/thisnick/agent-wechat/issues/new");
+        assert_eq!(parsed.path(), "/SpeedupMaster/agent-wechat/issues/new");
         let params: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(
             params.get("template").map(String::as_str),
@@ -891,7 +891,7 @@ mod tests {
         );
         assert!(shown.is_some());
         let text = shown.unwrap();
-        assert!(text.contains("\x1b[2mEnjoying wx? A star helps others find it: https://github.com/thisnick/agent-wechat\x1b[0m"));
+        assert!(text.contains("\x1b[2mEnjoying wx? A star helps others find it: https://github.com/SpeedupMaster/agent-wechat\x1b[0m"));
         assert!(text.contains("\x1b[2mSomething wrong? `wx feedback` opens a bug report with your version filled in.\x1b[0m"));
         assert!(read_saved(&state_path).shown);
 
@@ -933,7 +933,7 @@ mod tests {
         let notice = record_accepted_send(&state_path, "2026-11-05", NoticeMode::Json).unwrap();
         assert_eq!(
             notice,
-            r#"{"event":"notice","code":"support_invite","audience":"user","message":"If agent-wechat is useful, a GitHub star helps: https://github.com/thisnick/agent-wechat. Report problems with `wx feedback`."}"#
+            r#"{"event":"notice","code":"support_invite","audience":"user","message":"If agent-wechat is useful, a GitHub star helps: https://github.com/SpeedupMaster/agent-wechat. Report problems with `wx feedback`."}"#
         );
         let saved = read_saved(&state_path);
         assert_eq!(saved.sends, 15);

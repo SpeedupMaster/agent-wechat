@@ -119,7 +119,6 @@ impl<'a> VoiceUpload<'a> {
             p::uint(9, self.is_final().into()),
             p::bytes(10, &base_request(&state.device, state.uin, 0)?),
             p::uint(11, 0),
-            p::bytes(12, crate::wire::DEFAULT_MSG_SOURCE.as_bytes()),
             p::uint(13, 4),
             p::uint(15, 0),
             p::uint(16, 0),

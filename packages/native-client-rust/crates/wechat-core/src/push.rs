@@ -7,7 +7,7 @@ use wechat_protocol::openim::{ContactSyncScene, OPENIM_SELECTOR};
 use wechat_protocol::wire::{Heartbeat, SyncBatch};
 
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
-    Duration::from_secs((heartbeat.next_interval as u64).clamp(30, 180))
+    Duration::from_secs(u64::from(heartbeat.next_interval).clamp(30, 300))
 }
 
 /// Apply bounded ±12.5% jitter to a timer duration using `random`.
@@ -81,12 +81,17 @@ impl Core {
         self.note_native_outbound_class(account, crate::pacing::OutboundClass::Message);
     }
 
-    pub(crate) fn note_native_rate_limit(&self, account: &str, error: &anyhow::Error) {
+    pub(crate) fn note_native_rate_limit(
+        &self,
+        account: &str,
+        class: crate::pacing::OutboundClass,
+        error: &anyhow::Error,
+    ) {
         if self.upstream.kind() == crate::upstream::UpstreamKind::Native
             && wechat_protocol::is_rate_limited(error)
         {
             self.outbound_governor
-                .record_rate_limit(account, Instant::now());
+                .record_rate_limit(account, class, Instant::now());
         }
     }
 
@@ -289,41 +294,31 @@ impl Core {
         // Catch-up uses the same durable staging/projection path as manual sync.
         // Only a fully drained baseline makes later commits live inbound events.
         connection = self.drain_push_sync(account, connection, &fence, 6).await?;
-        let skip_login_drains = self.upstream.kind() == crate::upstream::UpstreamKind::Native
-            && self
-                .outbound_governor
-                .login_sync_completed(account, &fence.authorization);
-        if !skip_login_drains {
-            // Linux's post-login order: NewSync, then WeCom 810, the contact
-            // drain, then WeCom 15031 (scene 7).
-            let login = self
-                .run_openim_sync(account, &fence, OpenImTrigger::Login)
-                .await;
-            self.openim_outcome(account, login)?;
-            self.drain_contact_sync(account, &fence, ContactSyncScene::Login, 0)
-                .await?;
-            let login = self
-                .drain_openim_contact_sync(
-                    account,
-                    &fence,
-                    ContactSyncScene::Login,
-                    0,
-                    OpenImTrigger::Login,
-                )
-                .await;
-            self.openim_outcome(account, login)?;
-            self.clawbot_sync_on_connect(account, &fence).await?;
-        }
+        // Linux's post-login order: NewSync, then WeCom 810, the contact
+        // drain, then WeCom 15031 (scene 7).
+        let login = self
+            .run_openim_sync(account, &fence, OpenImTrigger::Login)
+            .await;
+        self.openim_outcome(account, login)?;
+        self.drain_contact_sync(account, &fence, ContactSyncScene::Login, 0)
+            .await?;
+        let login = self
+            .drain_openim_contact_sync(
+                account,
+                &fence,
+                ContactSyncScene::Login,
+                0,
+                OpenImTrigger::Login,
+            )
+            .await;
+        self.openim_outcome(account, login)?;
+        self.clawbot_sync_on_connect(account, &fence).await?;
         // A sign-out during the drains must not be announced as connected.
         self.check_not_signed_out(account, &fence)?;
         ready.store(true, Ordering::Release);
         // The push request itself returns only when the connection ends.
         self.session_accepted(account, &fence, "push");
-        if !skip_login_drains {
-            self.outbound_governor
-                .mark_login_sync_completed(account, fence.authorization);
-            self.start_favorites_sync(account, FavoriteSyncScene::Login);
-        }
+        self.start_favorites_sync(account, FavoriteSyncScene::Login);
         // Exit any longer polling sleep so push-connected housekeeping and
         // backed-off background work resume on the shorter push cadence.
         self.wake_account(account);
@@ -484,12 +479,7 @@ impl Core {
                 self.request_moments_sync(account, true);
             }
             if notification.requests_message_sync() {
-                let scene = if self.upstream.kind() == crate::upstream::UpstreamKind::Native {
-                    3
-                } else {
-                    1
-                };
-                connection = self.drain_push_sync(account, connection, fence, scene).await?;
+                connection = self.drain_push_sync(account, connection, fence, 1).await?;
             }
         }
         Ok(connection)
@@ -765,11 +755,8 @@ mod tests {
         assert!(store.runtime("one", "history-caught-up").unwrap().is_none());
 
         for _ in 0..32 {
-            let pacing = crate::pacing::sample_range_ms(450, 1_100);
-            assert!(
-                (Duration::from_millis(450)..=Duration::from_millis(1_100)).contains(&pacing),
-                "{pacing:?}"
-            );
+            let pacing = crate::pacing::sample_lognormal_ms(480, 0.90, 3_000);
+            assert!(pacing <= Duration::from_millis(3_000), "{pacing:?}");
         }
     }
 }

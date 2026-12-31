@@ -585,16 +585,15 @@ impl Core {
             return self.apply_contact_deletion(step);
         }
         if command.id == 23 {
-            // The pinned NewSync dispatcher 0x61e0180 (mask 0x100800000016)
-            // and metadata dispatcher 0x622719d log command 23 and continue
-            // without parsing or forwarding it.
+            // The official client's NewSync and metadata dispatchers log command 23
+            // and continue without parsing or forwarding it.
             // Retain it explicitly; this is not a general unknown-command rule.
             self.account_state(account)?;
             self.retain_ignored_sync_control(account, command, receipt, origin)?;
             return Ok(());
         }
         // Linux handles commands 2 and 17 alike: both carry a ModContact
-        // (dispatch 0x6226f90 to HandleRespContact 0x786c1e0).
+        // projected through the same contact handler.
         if !matches!(command.id, 2 | 5 | 17) {
             return Err(command_blocker(command).into());
         }

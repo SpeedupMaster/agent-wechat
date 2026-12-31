@@ -1,7 +1,7 @@
 //! TLS client connections for [`TokioStreamTransport::connect_tls`]: rustls
 //! with the ring provider and the webpki root store, which the native HTTP
 //! client already builds in. TLS 1.3, or 1.2 when the server offers nothing
-//! newer; no ALPN. The server's certificate is verified for the name given as
+//! newer, offering `http/1.1` via ALPN. The server's certificate is verified for the name given as
 //! SNI, as for any HTTPS request.
 //!
 //! When verification fails, the error names the reason and describes the

@@ -7,10 +7,6 @@ use std::collections::{BTreeMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Default outbound `<msgsource>` sent on messages when no explicit source
-/// (such as group `@mentions`) is supplied.
-pub(crate) const DEFAULT_MSG_SOURCE: &str = "<msgsource><alnode><fr>1</fr></alnode></msgsource>";
-
 /// Current Unix timestamp in seconds from `SystemTime::now()`.
 ///
 /// On `wasm32-unknown-unknown`, `SystemTime::now()` panics; use a [`crate::transport::Clock`] instead.
@@ -597,17 +593,16 @@ pub fn typed_send_request_with_source(
         created_at > 0 && client_id > 0,
         "Invalid send timestamp/client ID"
     );
-    let effective_source = source
-        .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_MSG_SOURCE);
-    let fields = vec![
+    let mut fields = vec![
         p::bytes(1, &p::bytes(1, text(destination, 256, false)?)),
         p::bytes(2, text(content, 64 * 1024, false)?),
         p::uint(3, msg_type as u64),
         p::uint(4, created_at as u64),
         p::uint(5, client_id as u64),
-        p::bytes(6, text(effective_source, 256 * 1024, false)?),
     ];
+    if let Some(source) = source.filter(|value| !value.is_empty()) {
+        fields.push(p::bytes(6, text(source, 256 * 1024, false)?));
+    }
     let item = p::message(&fields)?;
     p::message(&[p::uint(1, 1), p::bytes(2, &item)])
 }
@@ -1634,7 +1629,7 @@ mod tests {
         );
         let outer = p::decode(&plain).unwrap();
         let item = p::decode(p::data(&outer, 2).unwrap()).unwrap();
-        assert_eq!(p::data(&item, 6).unwrap(), DEFAULT_MSG_SOURCE.as_bytes());
+        assert!(p::optional(&item, 6).unwrap().is_none());
         assert!(
             text_send_request_with_source("r", "x", 1, 2, Some(&"x".repeat(256 * 1024 + 1)))
                 .is_err()
@@ -1903,10 +1898,9 @@ mod tests {
             assert_eq!(p::scalar(&item, 3).unwrap(), u64::from(msg_type));
             assert_eq!(p::scalar(&item, 4).unwrap(), 1_700_000_000);
             assert_eq!(p::scalar(&item, 5).unwrap(), 4242);
-            assert_eq!(
-                p::data(&item, 6).unwrap(),
-                DEFAULT_MSG_SOURCE.as_bytes(),
-                "MsgSource field 6 must default to DEFAULT_MSG_SOURCE when source is None"
+            assert!(
+                p::optional(&item, 6).unwrap().is_none(),
+                "MsgSource field 6 must be omitted when source is None"
             );
         }
 

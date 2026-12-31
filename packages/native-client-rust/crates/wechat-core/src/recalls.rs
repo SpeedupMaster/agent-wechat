@@ -169,7 +169,7 @@ pub(crate) fn incoming_recall(message: &AddMessage, own: &str) -> Result<Option<
         );
     }
     if let Some(announcement) = child(revoke, "announcement_id") {
-        // Linux 4.1.13.26 parser 0x60df1e0's ordinary recall branch (without
+        // The official Linux client's ordinary recall parser branch (without
         // revoketime) reads session/newmsgid/replacemsg and ignores this field.
         // Admit only the recorded empty form, not announcement mutations.
         ensure!(

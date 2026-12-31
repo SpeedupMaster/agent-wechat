@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PortOwner {
     /// The AgentWechat desktop app's bundled hub (`wx serve --exit-with-parent`
-    /// with a data directory ending in `io.github.thisnick.agent-wechat/hub`).
+    /// with a data directory ending in `io.github.speedupmaster.agent-wechat/hub`).
     DesktopHub {
         pid: Option<u32>,
         data_dir: Option<PathBuf>,
@@ -62,13 +62,13 @@ impl PortOwner {
 }
 
 /// Returns true when `path` ends with the desktop app's hub data directory
-/// (`io.github.thisnick.agent-wechat/hub`), accepting `/` or `\` separators.
+/// (`io.github.speedupmaster.agent-wechat/hub`), accepting `/` or `\` separators.
 pub fn is_desktop_hub_data_dir(path: &Path) -> bool {
     let raw = path.to_string_lossy();
     let normalized = raw.replace('\\', "/");
     let trimmed = normalized.trim_end_matches('/');
-    trimmed == "io.github.thisnick.agent-wechat/hub"
-        || trimmed.ends_with("/io.github.thisnick.agent-wechat/hub")
+    trimmed == "io.github.speedupmaster.agent-wechat/hub"
+        || trimmed.ends_with("/io.github.speedupmaster.agent-wechat/hub")
 }
 
 /// Parsed command-line metadata for a `wx serve` invocation.
@@ -202,7 +202,7 @@ fn parse_wx_serve_args(args: &[String]) -> Option<ParsedWxServe> {
 
 /// Split a `ps -ww` command line into argv tokens while preserving spaces in
 /// executable paths before `serve` and in path-valued flags such as
-/// `--data-dir /Users/.../Application Support/io.github.thisnick.agent-wechat/hub`.
+/// `--data-dir /Users/.../Application Support/io.github.speedupmaster.agent-wechat/hub`.
 #[cfg(any(target_os = "macos", test))]
 fn parse_ps_args_line(line: &str) -> Vec<String> {
     let raw: Vec<&str> = line.split_whitespace().collect();
@@ -606,9 +606,9 @@ mod tests {
                 "serve",
                 "--exit-with-parent",
                 "--data-dir",
-                "/home/alice/.local/share/io.github.thisnick.agent-wechat/hub",
+                "/home/alice/.local/share/io.github.speedupmaster.agent-wechat/hub",
                 "--server-config",
-                "/home/alice/.local/share/io.github.thisnick.agent-wechat/hub/desktop-server.toml",
+                "/home/alice/.local/share/io.github.speedupmaster.agent-wechat/hub/desktop-server.toml",
                 "--listen",
                 "127.0.0.1:6174",
                 "--token-stdin",
@@ -617,13 +617,13 @@ mod tests {
                 "/Applications/AgentWechat.app/Contents/MacOS/wx",
                 "serve",
                 "--exit-with-parent",
-                "--data-dir=/Users/alice/Library/Application Support/io.github.thisnick.agent-wechat/hub/",
+                "--data-dir=/Users/alice/Library/Application Support/io.github.speedupmaster.agent-wechat/hub/",
                 "--listen=127.0.0.1:6174",
             ]),
             strings(&[
                 r"C:\Program Files\AgentWechat\wx.exe",
                 "--data-dir",
-                r"C:\Users\alice\AppData\Local\io.github.thisnick.agent-wechat\hub",
+                r"C:\Users\alice\AppData\Local\io.github.speedupmaster.agent-wechat\hub",
                 "--listen",
                 "127.0.0.1:6174",
                 "serve",
@@ -706,14 +706,14 @@ mod tests {
 
     #[test]
     fn macos_ps_line_preserves_spaces_in_application_support_data_dir() {
-        let line = "/Applications/AgentWechat.app/Contents/MacOS/wx serve --exit-with-parent --data-dir /Users/alice/Library/Application Support/io.github.thisnick.agent-wechat/hub --server-config /Users/alice/Library/Application Support/io.github.thisnick.agent-wechat/hub/desktop-server.toml --listen 127.0.0.1:6174 --token-stdin";
+        let line = "/Applications/AgentWechat.app/Contents/MacOS/wx serve --exit-with-parent --data-dir /Users/alice/Library/Application Support/io.github.speedupmaster.agent-wechat/hub --server-config /Users/alice/Library/Application Support/io.github.speedupmaster.agent-wechat/hub/desktop-server.toml --listen 127.0.0.1:6174 --token-stdin";
         let args = parse_ps_args_line(line);
         assert_eq!(
             classify_wx_args(Some(77), &args, 6174),
             Some(PortOwner::DesktopHub {
                 pid: Some(77),
                 data_dir: Some(PathBuf::from(
-                    "/Users/alice/Library/Application Support/io.github.thisnick.agent-wechat/hub"
+                    "/Users/alice/Library/Application Support/io.github.speedupmaster.agent-wechat/hub"
                 )),
             })
         );

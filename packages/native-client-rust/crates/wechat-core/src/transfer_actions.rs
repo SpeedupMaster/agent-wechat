@@ -230,11 +230,7 @@ impl Core {
         if self.upstream.kind() == crate::upstream::UpstreamKind::Native
             && !self.stopping.load(Ordering::Acquire)
         {
-            let delay = crate::pacing::sample_range_ms(
-                crate::pacing::TRANSFER_ACT_MIN_MS,
-                crate::pacing::TRANSFER_ACT_MAX_MS,
-            );
-            std::thread::sleep(delay);
+            std::thread::sleep(crate::pacing::sample_transfer_act_delay());
         }
         result.sent = true;
         let replied = match remote(Call::Act) {

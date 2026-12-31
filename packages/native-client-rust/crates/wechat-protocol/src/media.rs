@@ -2414,8 +2414,8 @@ fn validate_large_download_reply(
             return Err(LargeFileDownloadError::FixedControlMismatch { control, actual }.into());
         }
     }
-    // Linux 4.1.13.26's file7 pipeline (0x8d12d60 -> 0x8ce3000 ->
-    // 0x8ca0ec0) does not consume these on a valid retcode-zero response.
+    // The official client's file7 download pipeline does not consume these on a
+    // valid retcode-zero response.
     // The first four are optional template values; the remaining four never
     // enter its response template. They do not trigger retries or substitution.
     for key in [

@@ -34,7 +34,7 @@ mod trim;
 pub(crate) use trim::{default_folder_config, fallback_config_if_present, AccountTrimEntry};
 
 const TROUBLESHOOTING_DAEMON_URL: &str =
-    "https://thisnick.github.io/agent-wechat/reference/troubleshooting/#starting-the-daemon";
+    "https://github.com/SpeedupMaster/agent-wechat/blob/main/docs/src/content/docs/use/troubleshooting.mdx";
 const DOCKER_HINT: &str =
     "For daemons running in Docker, run `docker exec <container> wx daemon doctor`.";
 const WARN_FREE_BYTES: u64 = 256 * 1024 * 1024;

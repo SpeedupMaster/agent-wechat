@@ -152,8 +152,7 @@ pub fn quote_send_request_with_source(
             }),
         "invalid_quote_request"
     );
-    let effective_source = source.unwrap_or(crate::wire::DEFAULT_MSG_SOURCE);
-    let fields = vec![
+    let mut fields = vec![
         p::bytes(1, state.own_username.as_bytes()),
         p::bytes(2, &[]),
         p::uint(3, 0),
@@ -163,11 +162,11 @@ pub fn quote_send_request_with_source(
         p::uint(7, u64::from(created_at)),
         p::bytes(8, client_id.as_bytes()),
         p::int32(10, 1),
-        p::bytes(12, effective_source.as_bytes()),
-        p::bytes(13, &[]),
-        p::bytes(14, &[]),
-        p::bytes(15, &[]),
     ];
+    if let Some(source) = source {
+        fields.push(p::bytes(12, source.as_bytes()));
+    }
+    fields.extend([p::bytes(13, &[]), p::bytes(14, &[]), p::bytes(15, &[])]);
     let app = p::message(&fields)?;
     p::message(&[
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),
@@ -232,29 +231,17 @@ mod tests {
         let request =
             quote_send_request(&state(), "example@chatroom", "quote-client", 1234567, &xml)
                 .unwrap();
-        let fixture_raw = hex::decode(fixture["requestHex"].as_str().unwrap()).unwrap();
-        let fixture_outer = p::decode(&fixture_raw).unwrap();
+        assert_eq!(hex::encode(&request), fixture["requestHex"]);
         let outer = p::decode(&request).unwrap();
         assert_eq!(
             outer.iter().map(|field| field.number).collect::<Vec<_>>(),
             [1, 2, 5, 9, 10, 11]
         );
-        assert_eq!(p::data(&outer, 1).unwrap(), p::data(&fixture_outer, 1).unwrap());
         assert_eq!(p::data(&outer, 5).unwrap(), b"");
         let app = p::decode(p::data(&outer, 2).unwrap()).unwrap();
-        let fixture_app = p::decode(p::data(&fixture_outer, 2).unwrap()).unwrap();
         assert_eq!(p::scalar(&app, 5).unwrap(), 57);
         assert_eq!(p::data(&app, 6).unwrap(), xml.as_bytes());
-        assert_eq!(
-            p::data(&app, 12).unwrap(),
-            crate::wire::DEFAULT_MSG_SOURCE.as_bytes()
-        );
-        for num in [1, 2, 4, 6, 8, 13, 14, 15] {
-            assert_eq!(
-                p::data(&app, num).unwrap(),
-                p::data(&fixture_app, num).unwrap()
-            );
-        }
+        assert!(p::optional_data(&app, 12).unwrap().is_none());
         assert!(xml.contains("<msgsource>&lt;msgsource&gt;"));
         assert!(xml.contains("<refermsg><type>49</type>"));
         assert!(!xml.contains("<refermsg><type>6</type>"));

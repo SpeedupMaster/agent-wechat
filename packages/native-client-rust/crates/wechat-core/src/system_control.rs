@@ -133,7 +133,7 @@ fn exact_fields(node: roxmltree::Node<'_, '_>, fields: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Dispatcher 0x623c880 logs root appmsg/type 35 and returns without forwarding
+/// The official system-control dispatcher logs root appmsg/type 35 and returns without forwarding
 /// it. The other recorded forms below have no handler for their exact
 /// discriminator. The caller also skips their ordinary message projection.
 pub(super) fn parse_no_local_effect_system(

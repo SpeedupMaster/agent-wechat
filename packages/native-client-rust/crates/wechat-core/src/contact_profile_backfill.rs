@@ -183,7 +183,11 @@ impl Core {
                         .chain()
                         .any(|c| c.is::<wechat_protocol::transport::TransportError>()) =>
             {
-                self.note_native_rate_limit(account, &error);
+                self.note_native_rate_limit(
+                    account,
+                    crate::pacing::OutboundClass::ContactLookup,
+                    &error,
+                );
                 pass.error = Some(reason(error));
             }
             Err(_) => {
@@ -199,6 +203,10 @@ impl Core {
                     }
                     match self.refresh_contact_snapshot(account, std::slice::from_ref(name)) {
                         Ok(answer) => {
+                            self.outbound_governor.record_class_success(
+                                account,
+                                crate::pacing::OutboundClass::ContactLookup,
+                            );
                             self.note_native_outbound_class(
                                 account,
                                 crate::pacing::OutboundClass::ContactLookup,
@@ -207,7 +215,11 @@ impl Core {
                             pass.settled.extend(answer.settled);
                         }
                         Err(error) => {
-                            self.note_native_rate_limit(account, &error);
+                            self.note_native_rate_limit(
+                                account,
+                                crate::pacing::OutboundClass::ContactLookup,
+                                &error,
+                            );
                             let fatal = authentication_required(&error)
                                 || wechat_protocol::is_rate_limited(&error);
                             pass.error = Some(reason(error));

@@ -120,7 +120,6 @@ pub fn share_send_request(
         p::uint(7, created_at as u64),
         p::bytes(8, client_id.as_bytes()),
         p::int32(10, 1),
-        p::bytes(12, crate::wire::DEFAULT_MSG_SOURCE.as_bytes()),
         p::bytes(13, &[]),
         p::bytes(14, &[]),
         p::bytes(15, &[]),
@@ -372,7 +371,6 @@ pub fn file_send_request_with_reservation(
         p::uint(7, created_at as u64),
         p::bytes(8, client_id.as_bytes()),
         p::int32(10, 1),
-        p::bytes(12, crate::wire::DEFAULT_MSG_SOURCE.as_bytes()),
         p::bytes(13, &[]),
         p::bytes(14, &[]),
         p::bytes(15, &[]),
@@ -455,7 +453,7 @@ pub(crate) fn video_request(
         p::uint(12, 1),
         p::uint(13, 0),
         p::uint(14, 0),
-        p::bytes(15, crate::wire::DEFAULT_MSG_SOURCE.as_bytes()),
+        p::bytes(15, &[]),
         p::bytes(16, v.descriptor.file_id.as_bytes()),
         p::bytes(17, hex::encode(&v.descriptor.aes_key).as_bytes()),
         p::int32(18, 1),
@@ -474,8 +472,7 @@ pub(crate) fn video_request(
             MediaQuality::Video,
             wechat_media::MAX_VIDEO_SOURCE_BYTES,
         )?;
-        // Linux 4.1.13.26 CGI149's generated M7 serializer emits these
-        // separately from the normal rendition (0x7d094d8..0x7d0954a).
+        // CGI 149 emits raw-video fields separately from the normal rendition.
         fields.extend([
             p::bytes(48, hex32(&original.md5)?.as_bytes()),
             p::bytes(49, original.descriptor.file_id.as_bytes()),

@@ -287,7 +287,15 @@ impl Core {
                     )?;
                     let outcome = worker.execute_contact(&a, &i, &mut permit);
                     if let Err(ref error) = outcome {
-                        worker.note_native_rate_limit(&a, error);
+                        worker.note_native_rate_limit(
+                            &a,
+                            crate::pacing::OutboundClass::SocialWrite,
+                            error,
+                        );
+                    } else {
+                        worker
+                            .outbound_governor
+                            .record_class_success(&a, crate::pacing::OutboundClass::SocialWrite);
                     }
                     worker.note_native_outbound_class(&a, crate::pacing::OutboundClass::SocialWrite);
                     outcome

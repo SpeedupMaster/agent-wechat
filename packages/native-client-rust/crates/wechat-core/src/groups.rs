@@ -209,7 +209,16 @@ impl Core {
                             })
                         });
                         if let Err(ref error) = outcome {
-                            worker.note_native_rate_limit(&account, error);
+                            worker.note_native_rate_limit(
+                                &account,
+                                crate::pacing::OutboundClass::SocialWrite,
+                                error,
+                            );
+                        } else {
+                            worker.outbound_governor.record_class_success(
+                                &account,
+                                crate::pacing::OutboundClass::SocialWrite,
+                            );
                         }
                         worker.note_native_outbound_class(
                             &account,

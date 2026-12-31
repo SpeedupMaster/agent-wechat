@@ -12,21 +12,28 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 const REPLY_OFFSET: u32 = 1_000_000_000;
 const NOOP: u32 = 6;
 const NOOP_SEQUENCE: u32 = u32::MAX;
-/// Base idle interval before sending a long-link NOOP keepalive (3.5 min,
-/// matching official Mars smart-heartbeat cadence instead of 30s bursts).
-const KEEPALIVE_INTERVAL_MS: u64 = 210_000;
+/// Initial idle interval before the first server heartbeat supplies `next_interval`.
+const DEFAULT_KEEPALIVE_BASE_MS: u64 = 60_000;
+const MIN_KEEPALIVE_SECS: u64 = 30;
+const MAX_KEEPALIVE_SECS: u64 = 300;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
 
-/// Apply ±15% randomized jitter around [`KEEPALIVE_INTERVAL_MS`].
-fn sample_keepalive_interval_ms() -> u64 {
-    let span = KEEPALIVE_INTERVAL_MS * 15 / 100;
+fn clamp_keepalive_base_ms(next_interval_secs: u32) -> u64 {
+    let secs = u64::from(next_interval_secs);
+    secs.clamp(MIN_KEEPALIVE_SECS, MAX_KEEPALIVE_SECS) * 1_000
+}
+
+/// Apply ±12.5% randomized jitter around `base_ms`.
+fn sample_keepalive_interval_ms(base_ms: u64) -> u64 {
+    let span = base_ms / 8;
+    if span == 0 {
+        return base_ms;
+    }
     let random = crate::crypto::random::<8>()
         .map(u64::from_le_bytes)
         .unwrap_or(span);
     let offset = random % (span.saturating_mul(2).saturating_add(1));
-    KEEPALIVE_INTERVAL_MS
-        .saturating_sub(span)
-        .saturating_add(offset)
+    base_ms.saturating_sub(span).saturating_add(offset)
 }
 
 /// How `rpc` writes its request packet.
@@ -315,6 +322,7 @@ pub(crate) struct AsyncConnection {
     timeout: Duration,
     sequence: u32,
     last_keepalive_ms: u64,
+    keepalive_base_ms: u64,
     keepalive_interval_ms: u64,
     inbox: Inbox,
 }
@@ -343,7 +351,8 @@ impl AsyncConnection {
             timeout,
             sequence: 1,
             last_keepalive_ms: now,
-            keepalive_interval_ms: sample_keepalive_interval_ms(),
+            keepalive_base_ms: DEFAULT_KEEPALIVE_BASE_MS,
+            keepalive_interval_ms: sample_keepalive_interval_ms(DEFAULT_KEEPALIVE_BASE_MS),
             inbox: Inbox::default(),
         })
     }
@@ -365,7 +374,7 @@ impl AsyncConnection {
                 .await?;
             self.inbox.noop_sent_ms = Some(now);
             self.last_keepalive_ms = now;
-            self.keepalive_interval_ms = sample_keepalive_interval_ms();
+            self.keepalive_interval_ms = sample_keepalive_interval_ms(self.keepalive_base_ms);
         }
         Ok(())
     }
@@ -435,11 +444,14 @@ impl AsyncConnection {
     ) -> Result<wire::Heartbeat> {
         let now_secs = self.clock.unix_time_secs()?;
         let request = wire::heartbeat_request_at(state, cursor, now_secs)?;
-        wire::decode_heartbeat(
+        let heartbeat = wire::decode_heartbeat(
             &self
                 .rpc(state, 518, 238, &request, Framing::OneRecord, before_submit)
                 .await?,
-        )
+        )?;
+        self.keepalive_base_ms = clamp_keepalive_base_ms(heartbeat.next_interval);
+        self.keepalive_interval_ms = sample_keepalive_interval_ms(self.keepalive_base_ms);
+        Ok(heartbeat)
     }
 
     pub(crate) async fn sticker_chunk_guarded(
@@ -485,7 +497,7 @@ impl AsyncConnection {
         scene: u32,
         before_submit: impl FnOnce() -> Result<()>,
     ) -> Result<wire::SyncBatch> {
-        ensure!([1, 3, 4, 6, 7].contains(&scene), "Unsupported sync scene");
+        ensure!([1, 6, 7].contains(&scene), "Unsupported sync scene");
         let sent = if cursor.is_empty() { &[0][..] } else { cursor };
         let request = wire::sync_request(sent, &state.device.device_type, scene)?;
         wire::decode_sync(
@@ -536,7 +548,8 @@ impl AsyncConnection {
             timeout: Duration::from_secs(5),
             sequence: 1,
             last_keepalive_ms: now,
-            keepalive_interval_ms: KEEPALIVE_INTERVAL_MS,
+            keepalive_base_ms: DEFAULT_KEEPALIVE_BASE_MS,
+            keepalive_interval_ms: DEFAULT_KEEPALIVE_BASE_MS,
             inbox: Inbox::default(),
         }
     }
@@ -1014,16 +1027,23 @@ mod tests {
             timeout: Duration::from_secs(5),
             sequence: 1,
             last_keepalive_ms: 1_000,
-            keepalive_interval_ms: KEEPALIVE_INTERVAL_MS,
+            keepalive_base_ms: 210_000,
+            keepalive_interval_ms: 210_000,
             inbox: Inbox::default(),
         };
 
-        // Heartbeat sees interleaved command 24 first, queues it, then decodes heartbeat reply + cookie.
+        // Heartbeat sees interleaved command 24 first, queues it, then decodes heartbeat reply + cookie
+        // and adopts the server-supplied `next_interval = 60` (60s ±12.5% -> 52.5s..=67.5s).
         let hb = conn
             .heartbeat_guarded(&mut state, &[], || Ok(()))
             .await
             .unwrap();
         assert_eq!(hb.next_interval, 60);
+        assert_eq!(conn.keepalive_base_ms, 60_000);
+        assert!((52_500..=67_500).contains(&conn.keepalive_interval_ms));
+        assert_eq!(clamp_keepalive_base_ms(5), 30_000);
+        assert_eq!(clamp_keepalive_base_ms(240), 240_000);
+        assert_eq!(clamp_keepalive_base_ms(999), 300_000);
         assert_eq!(state.cookie, b"ck");
 
         // Verify outgoing heartbeat protobuf used FakeClock's unix timestamp (1_700_000_001), not SystemTime.
@@ -1051,13 +1071,18 @@ mod tests {
             }
         );
 
-        // Advance past keepalive interval (210s): poll sends NOOP and returns None on idle timeout.
-        clock.0.store(215_000, Ordering::Release);
+        // Before the server-guided 60s ±12.5% window (t=45s, 44s idle): no NOOP is sent.
+        clock.0.store(45_000, Ordering::Release);
+        assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
+        assert_eq!(writes.lock().unwrap().len(), 1);
+
+        // Advance past the server-guided 60s ±12.5% interval (t=70s): poll sends NOOP without waiting 210s.
+        clock.0.store(70_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
         assert_eq!(writes.lock().unwrap().len(), 2); // heartbeat + NOOP
 
         // Advance past NOOP reply timeout (15s): next poll fails closed.
-        clock.0.store(235_000, Ordering::Release);
+        clock.0.store(90_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.is_err());
 
         conn.close().await.unwrap();
@@ -1179,13 +1204,13 @@ mod tests {
         );
         assert_eq!(writes.lock().unwrap().len(), 1);
 
-        // At t=200s (160s after last receive), still idle < 210s -> no NOOP.
-        clock.0.store(200_000, Ordering::Release);
+        // At t=90s (50s after last receive), still idle < 60s -> no NOOP.
+        clock.0.store(90_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
         assert_eq!(writes.lock().unwrap().len(), 1);
 
-        // At t=250s (210s after last receive), true idle triggers NOOP.
-        clock.0.store(250_000, Ordering::Release);
+        // At t=105s (65s after last receive >= 60s), true idle triggers NOOP.
+        clock.0.store(105_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
         assert_eq!(writes.lock().unwrap().len(), 2);
         let noop_wire = writes.lock().unwrap()[1].clone();

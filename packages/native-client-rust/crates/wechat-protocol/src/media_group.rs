@@ -151,8 +151,8 @@ mod tests {
 
     #[test]
     fn writes_the_official_extcommoninfo_element() {
-        // Element order and names from `ExtCommonInfo::ToXml` (0x610f060) and
-        // `GroupInfo::ToXml` (0x610f7c0) in the official Linux 4.1.13.26 client.
+        // Element order and names match the official Linux client's `ExtCommonInfo` and
+        // `GroupInfo` XML serialization.
         assert_eq!(
             group(3).to_string(),
             "<extcommoninfo><groupinfo><type>1</type><id>0f8e5d2a-6b1c-4d3e-9f40-1a2b3c4d5e6f</id>\

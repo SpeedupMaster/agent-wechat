@@ -496,7 +496,7 @@ impl Core {
             }).await
         }).await;
         if let Err(ref error) = outcome {
-            self.note_native_rate_limit(account, error);
+            self.note_native_rate_limit(account, crate::pacing::OutboundClass::SocialWrite, error);
         }
         self.note_native_outbound_class(account, crate::pacing::OutboundClass::SocialWrite);
         outcome

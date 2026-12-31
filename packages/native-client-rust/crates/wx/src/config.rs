@@ -96,6 +96,9 @@ pub struct ServerConfig {
     pub session_renewal_seconds: Option<u64>,
     /// Device name reported to WeChat for every login and session renewal.
     pub computer_name: String,
+    /// Whether `computer_name` came from `AGENT_WECHAT_COMPUTER_NAME` or `server/config.toml`.
+    #[serde(skip)]
+    pub computer_name_explicit: bool,
     /// Enable the opt-in `/unsafe/*` routes (file-only, off by default).
     pub allow_unsafe_protocol: bool,
 }
@@ -124,7 +127,8 @@ impl ServerConfig {
             tls_cert_file: None,
             tls_key_file: None,
             session_renewal_seconds: None,
-            computer_name: wechat_core::Core::default_computer_name(),
+            computer_name: wechat_core::Core::default_computer_name_for_data_dir(&data_dir),
+            computer_name_explicit: false,
             allow_unsafe_protocol: false,
         }
     }
@@ -301,9 +305,10 @@ pub fn resolve_with_source(
         }
         None => None,
     };
-    let computer_name = env_computer_name
-        .or(file_computer_name)
-        .unwrap_or_else(wechat_core::Core::default_computer_name);
+    let explicit_computer_name = env_computer_name.or(file_computer_name);
+    let computer_name_explicit = explicit_computer_name.is_some();
+    let computer_name = explicit_computer_name
+        .unwrap_or_else(|| wechat_core::Core::default_computer_name_for_data_dir(&data_dir));
     Ok((
         ServerConfig {
             schema_version: 1,
@@ -320,6 +325,7 @@ pub fn resolve_with_source(
             tls_key_file,
             session_renewal_seconds: file.session_renewal_seconds,
             computer_name,
+            computer_name_explicit,
             allow_unsafe_protocol: file.allow_unsafe_protocol.unwrap_or(false),
         },
         source,

@@ -2,23 +2,71 @@
 
 use crate::Core;
 use anyhow::Result;
+use sha2::{Digest, Sha256};
+use std::path::Path;
 use wechat_error::codes;
 
 impl Core {
-    /// Fallback device name reported to WeChat when the host OS hostname is unavailable.
-    pub const DEFAULT_COMPUTER_NAME: &str = "Linux";
+    /// Derive a deterministic per-install workstation hostname (`pc-<7hex>-linux`)
+    /// from an installation or device seed so containerised deployments never
+    /// share a constant fallback name.
+    pub fn derived_computer_name(seed: &[u8]) -> String {
+        let material = if seed.is_empty() {
+            b"agent-wechat-default".as_slice()
+        } else {
+            seed
+        };
+        let digest = Sha256::digest(material);
+        format!(
+            "pc-{:02x}{:02x}{:02x}{:01x}-linux",
+            digest[0],
+            digest[1],
+            digest[2],
+            digest[3] >> 4
+        )
+    }
 
     /// Resolve the default daemon computer name from the host OS hostname
-    /// (`HOSTNAME`, `COMPUTERNAME`, or `/etc/hostname` on Unix), normalized via
-    /// [`Self::check_computer_name`], falling back to [`Self::DEFAULT_COMPUTER_NAME`].
+    /// (`HOSTNAME`, `COMPUTERNAME`, or `/etc/hostname` on Unix), rejecting
+    /// container IDs and placeholder names (`localhost`, `Linux`, `agent-wechat*`)
+    /// and falling back to a deterministic `pc-<id>-linux` name.
     pub fn default_computer_name() -> String {
         let hostname = std::env::var("HOSTNAME").ok();
         let computername = std::env::var("COMPUTERNAME").ok();
         let etc_hostname = read_etc_hostname();
+        let machine_id = read_machine_id();
         resolve_default_computer_name(
             hostname.as_deref(),
             computername.as_deref(),
             etc_hostname.as_deref(),
+            machine_id.as_deref(),
+        )
+    }
+
+    /// Resolve the default daemon computer name for `data_dir`: prefers a valid
+    /// non-placeholder host OS hostname, then a `pc-<id>-linux` name derived from
+    /// the data directory's persisted `server_id` when `registry.sqlite` exists,
+    /// without creating or modifying files in `data_dir`.
+    pub fn default_computer_name_for_data_dir(data_dir: &Path) -> String {
+        let hostname = std::env::var("HOSTNAME").ok();
+        let computername = std::env::var("COMPUTERNAME").ok();
+        let etc_hostname = read_etc_hostname();
+        if let Some(os_name) = resolve_os_computer_name(
+            hostname.as_deref(),
+            computername.as_deref(),
+            etc_hostname.as_deref(),
+        ) {
+            return os_name;
+        }
+        if let Some(server_id) = wechat_store::Store::peek_server_id(data_dir) {
+            return Self::derived_computer_name(server_id.as_bytes());
+        }
+        let machine_id = read_machine_id();
+        resolve_default_computer_name(
+            hostname.as_deref(),
+            computername.as_deref(),
+            etc_hostname.as_deref(),
+            machine_id.as_deref(),
         )
     }
 
@@ -40,16 +88,27 @@ impl Core {
         *self
             .computer_name
             .lock()
-            .map_err(|_| anyhow::anyhow!("computer name configuration unavailable"))? = checked;
+            .map_err(|_| anyhow::anyhow!("computer name configuration unavailable"))? =
+            Some(checked);
         Ok(())
     }
 
     /// The configured device name reported to WeChat for this daemon.
     pub(crate) fn computer_name(&self) -> String {
-        self.computer_name
-            .lock()
-            .map(|name| name.clone())
-            .unwrap_or_else(|_| Self::default_computer_name())
+        if let Ok(guard) = self.computer_name.lock() {
+            if let Some(configured) = guard.as_ref() {
+                return configured.clone();
+            }
+        }
+        let hostname = std::env::var("HOSTNAME").ok();
+        let computername = std::env::var("COMPUTERNAME").ok();
+        let etc_hostname = read_etc_hostname();
+        resolve_os_computer_name(
+            hostname.as_deref(),
+            computername.as_deref(),
+            etc_hostname.as_deref(),
+        )
+        .unwrap_or_else(|| Self::derived_computer_name(self.store.server_id.as_bytes()))
     }
 }
 
@@ -68,11 +127,27 @@ fn read_etc_hostname() -> Option<String> {
     }
 }
 
+fn read_machine_id() -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        let file = std::fs::File::open("/etc/machine-id").ok()?;
+        let mut text = String::new();
+        file.take(128).read_to_string(&mut text).ok()?;
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 fn is_container_or_placeholder_hostname(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
-        "localhost" | "localhost.localdomain" | "localhost.local" | "ip6-localhost"
+        "localhost" | "localhost.localdomain" | "localhost.local" | "ip6-localhost" | "linux"
     ) || lower.starts_with("agent-wechat")
     {
         return true;
@@ -81,22 +156,45 @@ fn is_container_or_placeholder_hostname(name: &str) -> bool {
     matches!(lower.len(), 12 | 64) && lower.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn resolve_default_computer_name(
+fn resolve_os_computer_name(
     env_hostname: Option<&str>,
     env_computername: Option<&str>,
     etc_hostname: Option<&str>,
-) -> String {
+) -> Option<String> {
     for candidate in [env_hostname, env_computername, etc_hostname]
         .into_iter()
         .flatten()
     {
         if let Ok(checked) = Core::check_computer_name(candidate) {
             if !is_container_or_placeholder_hostname(&checked) {
-                return checked;
+                return Some(checked);
             }
         }
     }
-    Core::DEFAULT_COMPUTER_NAME.to_owned()
+    None
+}
+
+fn resolve_default_computer_name(
+    env_hostname: Option<&str>,
+    env_computername: Option<&str>,
+    etc_hostname: Option<&str>,
+    machine_id: Option<&str>,
+) -> String {
+    if let Some(os_name) = resolve_os_computer_name(env_hostname, env_computername, etc_hostname) {
+        return os_name;
+    }
+    let fallback_seed = machine_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            [env_hostname, env_computername, etc_hostname]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+        })
+        .unwrap_or("agent-wechat-default");
+    Core::derived_computer_name(fallback_seed.as_bytes())
 }
 
 #[cfg(test)]
@@ -313,44 +411,52 @@ mod tests {
     }
 
     #[test]
-    fn default_computer_name_prefers_valid_os_hostname_and_falls_back_to_linux() {
-        assert_eq!(Core::DEFAULT_COMPUTER_NAME, "Linux");
+    fn default_computer_name_prefers_valid_os_hostname_and_derives_unique_fallback() {
         assert_eq!(
             resolve_default_computer_name(
                 Some("  workstation-01  "),
                 Some("WINBOX"),
                 Some("etc-host\n"),
+                None,
             ),
             "workstation-01"
         );
         assert_eq!(
-            resolve_default_computer_name(Some("   "), Some("WINBOX"), Some("etc-host\n")),
+            resolve_default_computer_name(Some("   "), Some("WINBOX"), Some("etc-host\n"), None),
             "WINBOX"
         );
         assert_eq!(
-            resolve_default_computer_name(None, Some("bad\0host"), Some("my-linux-pc\n")),
+            resolve_default_computer_name(None, Some("bad\0host"), Some("my-linux-pc\n"), None),
             "my-linux-pc"
         );
         let too_long = "a".repeat(101);
-        assert_eq!(
-            resolve_default_computer_name(Some(&too_long), Some(""), Some("   \n")),
-            Core::DEFAULT_COMPUTER_NAME
+        let derived = resolve_default_computer_name(
+            Some(&too_long),
+            Some(""),
+            Some("   \n"),
+            Some("machine-alpha"),
         );
-        assert_eq!(
-            resolve_default_computer_name(None, None, None),
-            Core::DEFAULT_COMPUTER_NAME
-        );
+        assert_ne!(derived.to_ascii_lowercase(), "linux");
+        assert!(derived.starts_with("pc-") && derived.ends_with("-linux"));
+        assert_eq!(derived, Core::derived_computer_name(b"machine-alpha"));
+        let derived_other = resolve_default_computer_name(None, None, None, Some("machine-beta"));
+        assert_ne!(derived, derived_other);
         assert!(Core::check_computer_name(&Core::default_computer_name()).is_ok());
     }
 
     #[tokio::test]
     async fn daemon_computer_name_governs_logins_and_renewals_and_ignores_request_override() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::open(&dir.path().join("data")).unwrap());
+        let data_path = dir.path().join("data");
+        let store = Arc::new(Store::open(&data_path).unwrap());
         store.create_account("one").unwrap();
         let upstream = Arc::new(RecordedNames::default());
         let core = Core::with_upstream(store, None, upstream.clone()).unwrap();
-        assert_eq!(core.computer_name(), Core::default_computer_name());
+        assert_eq!(
+            core.computer_name(),
+            Core::default_computer_name_for_data_dir(&data_path)
+        );
+        assert_ne!(core.computer_name().to_ascii_lowercase(), "linux");
         core.configure_computer_name("  Office Linux Box  ")
             .unwrap();
         assert_eq!(core.computer_name(), "Office Linux Box");
@@ -434,21 +540,34 @@ mod tests {
     }
 
     #[test]
-    fn default_computer_name_filters_docker_container_ids_localhost_and_agent_wechat() {
-        assert_eq!(
-            resolve_default_computer_name(Some("a1b2c3d4e5f6"), None, None),
-            "Linux"
+    fn default_computer_name_filters_docker_container_ids_localhost_linux_and_agent_wechat() {
+        let c1 = resolve_default_computer_name(Some("a1b2c3d4e5f6"), None, None, None);
+        let c2 = resolve_default_computer_name(Some("f6e5d4c3b2a1"), None, None, None);
+        assert!(c1.starts_with("pc-") && c1.ends_with("-linux"));
+        assert!(c2.starts_with("pc-") && c2.ends_with("-linux"));
+        assert_ne!(c1, c2);
+        let from_localhost = resolve_default_computer_name(
+            Some("localhost"),
+            Some("localhost.localdomain"),
+            None,
+            Some("install-1"),
         );
+        assert_eq!(from_localhost, Core::derived_computer_name(b"install-1"));
+        let from_literal_linux =
+            resolve_default_computer_name(Some("Linux"), Some("linux"), None, Some("install-2"));
+        assert_eq!(from_literal_linux, Core::derived_computer_name(b"install-2"));
+        assert_ne!(from_literal_linux.to_ascii_lowercase(), "linux");
         assert_eq!(
-            resolve_default_computer_name(Some("localhost"), Some("localhost.localdomain"), None),
-            "Linux"
-        );
-        assert_eq!(
-            resolve_default_computer_name(Some("agent-wechat-pod-1"), None, Some("workstation-01")),
+            resolve_default_computer_name(
+                Some("agent-wechat-pod-1"),
+                None,
+                Some("workstation-01"),
+                None,
+            ),
             "workstation-01"
         );
         assert_eq!(
-            resolve_default_computer_name(Some("my-ubuntu-pc"), None, None),
+            resolve_default_computer_name(Some("my-ubuntu-pc"), None, None, None),
             "my-ubuntu-pc"
         );
     }

@@ -307,6 +307,29 @@ impl Drop for Store {
 }
 
 impl Store {
+    /// Read the persisted `server_id` from an existing `registry.sqlite` without
+    /// creating files, taking locks, or mutating the directory.
+    pub fn peek_server_id(root: &Path) -> Option<String> {
+        let db_path = root.join("registry.sqlite");
+        if !db_path.is_file() {
+            return None;
+        }
+        let db = Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .ok()?;
+        let raw: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = 'server_id'",
+                [],
+                |row| row.get(0),
+            )
+            .ok()?;
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
     pub(crate) fn pinned_handles(&self, path: &Path) -> (Arc<admission::PinnedHandles>, bool) {
         let mut active = self
             .active_handles

@@ -412,15 +412,11 @@ impl Core {
             .validate()
             .map_err(|error| error.context(codes::RED_PACKET_STATUS_UNAVAILABLE))?;
         self.session_state(account, fence)?;
-        // Enforce a human-like delay between `receivewxhb` and `openwxhb` on native
-        // WeChat so `timingIdentifier` does not flag instant automated claiming.
+        // Pause briefly between `receivewxhb` and `openwxhb` on native WeChat.
         if self.upstream.kind() == crate::upstream::UpstreamKind::Native
             && !self.stopping.load(Ordering::Acquire)
         {
-            let delay = crate::pacing::sample_range_ms(
-                crate::pacing::RED_PACKET_OPEN_MIN_MS,
-                crate::pacing::RED_PACKET_OPEN_MAX_MS,
-            );
+            let delay = crate::pacing::sample_red_packet_open_delay();
             std::thread::sleep(delay);
             self.session_state(account, fence)?;
         }

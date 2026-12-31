@@ -1352,15 +1352,12 @@ impl Core {
         } else if message.message_type == 34 {
             self.store.clear_runtime(account, &streaming_key)?;
         }
-        let allow_auto_download = origin != "profile_import"
-            && (origin == "live"
-                || self.upstream.kind() != crate::upstream::UpstreamKind::Native);
         if download_media
             && !defer_commit
             && !voice_cancelled
             && !already_finalized_voice
             && matches!(message.message_type, 3 | 34 | 43 | 47 | 49)
-            && allow_auto_download
+            && self.should_auto_download_received_media(origin, incoming.wire_created_at)
         {
             self.queue_received_media(account, &id)?;
         }

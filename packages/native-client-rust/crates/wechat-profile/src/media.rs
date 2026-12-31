@@ -1158,9 +1158,8 @@ fn write_varint(mut n: u64, out: &mut Vec<u8>) {
 
 /// Resource categories from the supported Linux build's extension registry. An
 /// unknown extension uses its observed generic category; these are file resource
-/// types, independently of the file hardlink table's constant type 1.
-/// Supported Linux 4.1.13.26 AMD64: registry 0x7554e70, classifier 0x7558600,
-/// resource constructors 0x755c1ca/0x755d66f (category << 16 | 3).
+/// types, independently of the file hardlink table's constant type 1, encoded as
+/// `(category << 16) | 3`.
 pub fn file_resource_type(extension: &str) -> u32 {
     let category = match extension.to_ascii_lowercase().as_str() {
         "zip" | "7z" | "rar" | "gz" | "tar" | "z" => 1,

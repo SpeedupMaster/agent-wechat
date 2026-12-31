@@ -770,7 +770,7 @@ pub(crate) fn open_prepared<T>(
         let copied = Family::read(&saved)?;
         let retain_unverified = wal::validate(&copied).map_err(|error| {
             anyhow::anyhow!(
-                "cannot open {}: {error}. Stop the daemon and back up this file with its -wal and -shm files before changing them; see https://thisnick.github.io/agent-wechat/reference/troubleshooting/#starting-the-daemon",
+                "cannot open {}: {error}. Stop the daemon and back up this file with its -wal and -shm files before changing them; see https://github.com/SpeedupMaster/agent-wechat/blob/main/docs/src/content/docs/use/troubleshooting.mdx",
                 path.display()
             )
         })?;

@@ -157,7 +157,7 @@ pub(crate) fn desktop_hub_dir(env: &Environment) -> Option<PathBuf> {
         env.home
             .as_ref()
             .filter(|p| p.is_absolute())
-            .map(|h| h.join("Library/Application Support/io.github.thisnick.agent-wechat/hub"))
+            .map(|h| h.join("Library/Application Support/io.github.speedupmaster.agent-wechat/hub"))
     }
     #[cfg(target_os = "windows")]
     {
@@ -165,7 +165,7 @@ pub(crate) fn desktop_hub_dir(env: &Environment) -> Option<PathBuf> {
         env.data_home
             .as_ref()
             .filter(|p| p.is_absolute())
-            .map(|root| root.join("io.github.thisnick.agent-wechat/hub"))
+            .map(|root| root.join("io.github.speedupmaster.agent-wechat/hub"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -179,7 +179,7 @@ pub(crate) fn desktop_hub_dir(env: &Environment) -> Option<PathBuf> {
                     .filter(|p| p.is_absolute())
                     .map(|h| h.join(".local/share"))
             })
-            .map(|root| root.join("io.github.thisnick.agent-wechat/hub"))
+            .map(|root| root.join("io.github.speedupmaster.agent-wechat/hub"))
     }
 }
 
@@ -189,7 +189,7 @@ pub(crate) fn desktop_config_file(env: &Environment) -> Option<PathBuf> {
     {
         env.home.as_ref().filter(|p| p.is_absolute()).map(|h| {
             h.join(
-                "Library/Application Support/io.github.thisnick.agent-wechat/settings/desktop.json",
+                "Library/Application Support/io.github.speedupmaster.agent-wechat/settings/desktop.json",
             )
         })
     }
@@ -198,7 +198,7 @@ pub(crate) fn desktop_config_file(env: &Environment) -> Option<PathBuf> {
         env.config_home
             .as_ref()
             .filter(|p| p.is_absolute())
-            .map(|root| root.join("io.github.thisnick.agent-wechat/settings/desktop.json"))
+            .map(|root| root.join("io.github.speedupmaster.agent-wechat/settings/desktop.json"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -212,7 +212,7 @@ pub(crate) fn desktop_config_file(env: &Environment) -> Option<PathBuf> {
                     .filter(|p| p.is_absolute())
                     .map(|h| h.join(".config"))
             })
-            .map(|root| root.join("io.github.thisnick.agent-wechat/settings/desktop.json"))
+            .map(|root| root.join("io.github.speedupmaster.agent-wechat/settings/desktop.json"))
     }
 }
 

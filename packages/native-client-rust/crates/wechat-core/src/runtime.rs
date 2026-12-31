@@ -276,7 +276,7 @@ pub struct CoreShared {
     clawbot_retries: Mutex<BTreeMap<String, clawbot_sync::Retry>>,
     /// Scheduled session renewal's interval and the requests it waits for.
     session_renewal: session_auth::SessionRenewal,
-    pub(crate) computer_name: Mutex<String>,
+    pub(crate) computer_name: Mutex<Option<String>>,
     pub(crate) allow_unsafe_protocol: AtomicBool,
     pub(crate) unsafe_push_hub: unsafe_pushes::UnsafePushHub,
     pub(crate) official_profiles: AsyncMutex<()>,
@@ -547,7 +547,7 @@ impl Core {
                 renewed_sessions: Mutex::new(BTreeMap::new()),
                 clawbot_retries: Mutex::default(),
                 session_renewal: session_auth::SessionRenewal::new(),
-                computer_name: Mutex::new(Self::default_computer_name()),
+                computer_name: Mutex::new(None),
                 allow_unsafe_protocol: AtomicBool::new(false),
                 unsafe_push_hub: unsafe_pushes::UnsafePushHub::default(),
                 call_epochs: Mutex::new(BTreeMap::new()),

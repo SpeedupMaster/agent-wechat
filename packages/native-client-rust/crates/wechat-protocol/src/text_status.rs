@@ -146,7 +146,7 @@ pub struct PublishTextStatusInput {
     pub background_id: Option<String>,
     /// Client timestamp in Unix seconds for create/expire times and client message ID.
     pub now_unix: u32,
-    /// Optional deterministic client message ID (defaults to `aw_<now_unix>`).
+    /// Optional deterministic client message ID (defaults to `<own_username>_<now_unix>`).
     pub client_msg_id: Option<String>,
 }
 

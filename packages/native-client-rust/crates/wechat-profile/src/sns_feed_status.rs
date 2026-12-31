@@ -95,8 +95,8 @@ fn non_negative_u32(value: Option<i64>) -> u32 {
 }
 
 /// Update `SnsTopItem_1` in `sns/sns.db` to mark the Moments feed indicator
-/// read up to `up_to`, matching the official Linux 4.1.13.26 client's
-/// `MomentsTimelineStatus` writer (`0x6d66040`).
+/// read up to `up_to`, matching the official Linux client's
+/// `MomentsTimelineStatus` writer.
 ///
 /// When `up_to` is `None` or `Some(0)`, advances `last_read_time` to at least
 /// the stored row's `create_time` and sets `is_read = 1`. When `up_to` is
