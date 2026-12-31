@@ -3,11 +3,9 @@ use super::*;
 use std::fmt::Write as _;
 use wechat_protocol::{
     calls::voice_offer::{VideoOfferOptions, VoiceOffer},
-    crypto,
+    crypto, LINUX_CLIENT_VERSION,
 };
 
-/// Client version matching the Linux x86_64 desktop profile (`0xf2741d1a`).
-const LINUX_CLIENT_VERSION: i32 = -227_271_398;
 const LINUX_KERNEL_RELEASE: &[u8] = b"6.1.0";
 
 /// Generate a 16-byte Linux cloud device identifier (`'l'` + 15 lowercase hex digits),

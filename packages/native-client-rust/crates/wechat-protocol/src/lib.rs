@@ -132,6 +132,8 @@ pub(crate) mod xml;
 pub(crate) mod xml_read;
 pub use client::*;
 
+/// Official Linux x86_64 desktop client version (`0xf2741d1a`, 4.1.13.26).
+pub const LINUX_CLIENT_VERSION: i32 = 0xf274_1d1a_u32 as i32;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 mod sticker_id;

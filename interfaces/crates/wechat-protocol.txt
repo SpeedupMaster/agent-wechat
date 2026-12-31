@@ -2,6 +2,7 @@
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_protocol::BATCH_RECALL_MAX | usize | Most messages one batch recall accepts. This is this client's own bound; the service's limit is not known.
 const wechat_protocol::CONTACT_REMARK_IMAGE_PIECE_BYTES | usize | Bytes of a remark image sent in one request: one MMTLS record with its framing, as for the smaller avatar upload pieces.
+const wechat_protocol::LINUX_CLIENT_VERSION | i32 | Official Linux x86_64 desktop client version (`0xf2741d1a`, 4.1.13.26).
 const wechat_protocol::MAX_CONTACT_DESCRIPTION_BYTES | usize | Longest contact description accepted for submission, in UTF-8 bytes. This is this library's own limit; WeChat's is not known.
 const wechat_protocol::MAX_CONTACT_REMARK_BYTES | usize | Longest personal remark accepted for submission, in UTF-8 bytes.
 const wechat_protocol::MAX_CONTACT_REMARK_IMAGE_BYTES | usize | Largest remark image accepted for upload or download.

@@ -73,7 +73,7 @@ impl DeviceProfile {
         let p = Self {
             device_id: id,
             device_type,
-            client_version: -227271398,
+            client_version: crate::LINUX_CLIENT_VERSION,
         };
         p.validate()?;
         Ok(p)
@@ -87,7 +87,7 @@ impl DeviceProfile {
             "Invalid native device profile"
         );
         ensure!(
-            self.client_version == -227271398,
+            self.client_version == crate::LINUX_CLIENT_VERSION,
             "Unsupported native client version"
         );
         Ok(())
@@ -1500,7 +1500,7 @@ mod tests {
             device: DeviceProfile {
                 device_id: vec![1; 16],
                 device_type: "UnifiedPCLinux synthetic x86_64".into(),
-                client_version: -227271398,
+                client_version: crate::LINUX_CLIENT_VERSION,
             },
             uin: 123,
             own_username: "synthetic-user".into(),

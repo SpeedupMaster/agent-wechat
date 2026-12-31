@@ -124,6 +124,10 @@ async fn async_channels_video_decodes_prefix_and_checks_headers_and_bounds() {
                 .headers
                 .iter()
                 .any(|(k, v)| k.eq_ignore_ascii_case("referer") && v == REFERER));
+            assert!(req.headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("user-agent")
+                    && v.ends_with("UnifiedPCLinuxWechat(0xf2741d1a) XWEB/25806")
+            }));
             let resp = self.0.clone();
             Box::pin(async move { Ok(resp) })
         }

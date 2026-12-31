@@ -242,7 +242,7 @@ fn rejection_and_bad_replies_fail() {
 #[test]
 fn the_user_agent_is_the_linux_web_views() {
     assert_eq!(
-        webview_user_agent(0xf274_1d1a),
+        webview_user_agent(crate::LINUX_CLIENT_VERSION as u32),
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
          Chrome/144.0.7559.236 Safari/537.36 NetType/WIFI \
          MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13) \
