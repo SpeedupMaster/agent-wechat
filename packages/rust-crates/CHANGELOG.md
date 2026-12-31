@@ -1,5 +1,19 @@
 # @agent-wechat/rust-crates
 
+## 4.19.0
+
+### Minor Changes
+
+- [#1586](https://github.com/thisnick/agent-wechat/pull/1586) [`5451146`](https://github.com/thisnick/agent-wechat/commit/54511463db30e93b4afc5294e02e0256c6d64216) Thanks [@thisnick](https://github.com/thisnick)! - Accounts with tens of thousands of saved people respond quickly again. Listing or searching contacts, opening one contact, and loading chats, groups and group messages no longer reread the whole contact list for every request, and contact lists now work beyond 100,000 people (up to 500,000).
+
+  For Rust callers, `wechat-profile` adds `ProfileReader::contact_catalog_entries`, which reads the names that order and search a contact list, and `ProfileReader::contacts_by_usernames`, which reads up to 200 contacts by username.
+
+### Patch Changes
+
+- [`b05cbff`](https://github.com/thisnick/agent-wechat/commit/b05cbffd32f63070cbf6fba6b2485a0d15f7e060) Thanks [@SpeedupMaster](https://github.com/SpeedupMaster)! - Align native protocol metadata, transport reuse, and media preparation with the Linux desktop client: default `computerName` to the host OS hostname or a stable per-install fallback, honor server-supplied long-link heartbeat intervals, align VoIP parameters and raw LZ4 block compression, reuse and rotate MMTLS short-link tickets across prelogin and active push connections, order C2C CDN fields with payloads last and skip redundant post-upload CDN readback downloads, limit receipt-time auto-downloads to previews, standard images, stickers, and voices across live and recent catch-up messages, and reset catch-up tracking across push reconnects.
+
+- [#1580](https://github.com/thisnick/agent-wechat/pull/1580) [`6e7fd24`](https://github.com/thisnick/agent-wechat/commit/6e7fd24322fea91ab03299c21a905964f509e1f1) Thanks [@thisnick](https://github.com/thisnick)! - Accept all XML 1.0 characters (including `U+007F` through `U+009F`) in incoming recall notices, friend request greetings, template notices, plain system notices, and transfer notices so sender or group display names containing those characters no longer block sync batches or drop notices (thanks @kurobaryo for the diagnosis in #1572). Already blocked recall batches are picked up automatically on daemon restart or projection recovery.
+
 ## 4.18.0
 
 ### Minor Changes
