@@ -518,9 +518,7 @@ impl Core {
         let result = self.openim_work_once(account, &mut state, work, permit.as_deref_mut());
         let result = match result {
             Err(error) if auth_rejected(&error) => {
-                state = self
-                    .account_upstream(account)?
-                    .renew_session(&state, &self.computer_name())?;
+                state = self.renew_session_guarded(account, &state, "openim_projection")?;
                 self.openim_work_once(account, &mut state, work, permit)
             }
             other => other,

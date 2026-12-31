@@ -125,7 +125,7 @@ mod saved_login;
 #[path = "session_auth.rs"]
 mod session_auth;
 use crate::blocking;
-pub(crate) use session_auth::{authentication_required, SessionFence};
+pub(crate) use session_auth::{authentication_required, force_logout_rejected, SessionFence};
 #[path = "position_save.rs"]
 mod position_save;
 #[path = "status_control.rs"]
@@ -255,7 +255,7 @@ pub struct CoreShared {
     pub(crate) account_lock_counts: Arc<crate::account_lock::AccountLockCounts>,
     pub(crate) loop_counts: Arc<crate::loop_counts::LoopCounts>,
     text_send_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
-    last_outbound_send: Mutex<BTreeMap<String, Instant>>,
+    pub(crate) outbound_governor: crate::pacing::OutboundGovernor,
     operation_gates: Mutex<OperationGates>,
     silent_notes: Mutex<voice_transcripts::SilentNotes>,
     pub(crate) media_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -580,7 +580,7 @@ impl Core {
                 loop_counts: Default::default(),
                 media_gates: Mutex::new(BTreeMap::new()),
                 text_send_gates: Mutex::new(BTreeMap::new()),
-                last_outbound_send: Mutex::new(BTreeMap::new()),
+                outbound_governor: Default::default(),
                 operation_gates: Mutex::new(BTreeMap::new()),
                 silent_notes: Mutex::default(),
                 media_downloads: Mutex::new(BTreeMap::new()),
@@ -1366,7 +1366,8 @@ impl Core {
                         json!({"qrGeneration":generation,"expiresAt":attempt.expires_at(),"qrAvailable":!attempt.qr_png().is_empty(),"lanChallenge":attempt.lan_login_state(),"connection":"retrying","reason":"temporary_transport_failure","pollFailures":poll_failures}))?;
                     // Both the issued challenge expiry and the overall operation
                     // deadline still bound retries. Cancellation keeps its fence.
-                    tokio::time::sleep(Duration::from_secs(u64::from(poll_failures.min(5)))).await;
+                    let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
+                    tokio::time::sleep(self.outbound_governor.native_jitter(native, Duration::from_secs(u64::from(poll_failures.min(5))))).await;
                     continue;
                 }
                 Err(error) => {
@@ -1429,7 +1430,8 @@ impl Core {
                 }
                 _ => {}
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
+            tokio::time::sleep(self.outbound_governor.native_jitter(native, Duration::from_secs(2))).await;
         }
     }
     pub async fn sync(self: &Arc<Self>, account: &str) -> Result<Value> {
@@ -1787,7 +1789,7 @@ impl Core {
     #[expect(clippy::too_many_lines)]
     pub(crate) async fn perform_send(self: &Arc<Self>, account: &str, id: &str) -> Result<()> {
         let send_guard = self.text_send_gate(account)?.lock_owned().await;
-        self.pace_native_outbound_send(account).await;
+        self.pace_native_outbound_send(account).await?;
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let account = account.to_string();
@@ -1972,6 +1974,7 @@ impl Core {
                     None,
                 )?,
                 Ok(result) if !result.accepted => {
+                    core.outbound_governor.record_send_service_code(&account, result.service_code);
                     core.store.reject_send(&account, &id, result.service_code)?
                 }
                 Err(_) if admission_revoked.load(Ordering::Acquire) => core.store.update_send(
@@ -1990,6 +1993,7 @@ impl Core {
                 )?,
             };
             if updated.state == "accepted" {
+                core.outbound_governor.record_success(&account);
                 let _ = core.project_message_send_at(&account, &id, server_time);
             }
             core.note_native_outbound_send(&account);

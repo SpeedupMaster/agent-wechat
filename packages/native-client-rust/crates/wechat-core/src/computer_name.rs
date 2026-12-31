@@ -68,6 +68,19 @@ fn read_etc_hostname() -> Option<String> {
     }
 }
 
+fn is_container_or_placeholder_hostname(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "localhost" | "localhost.localdomain" | "localhost.local" | "ip6-localhost"
+    ) || lower.starts_with("agent-wechat")
+    {
+        return true;
+    }
+    // Docker/Podman/containerd default hostnames are 12- or 64-character hex container IDs.
+    matches!(lower.len(), 12 | 64) && lower.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn resolve_default_computer_name(
     env_hostname: Option<&str>,
     env_computername: Option<&str>,
@@ -78,7 +91,9 @@ fn resolve_default_computer_name(
         .flatten()
     {
         if let Ok(checked) = Core::check_computer_name(candidate) {
-            return checked;
+            if !is_container_or_placeholder_hostname(&checked) {
+                return checked;
+            }
         }
     }
     Core::DEFAULT_COMPUTER_NAME.to_owned()
@@ -415,6 +430,26 @@ mod tests {
                 .await
                 .expect("account lock did not drain on shutdown")
                 .unwrap(),
+        );
+    }
+
+    #[test]
+    fn default_computer_name_filters_docker_container_ids_localhost_and_agent_wechat() {
+        assert_eq!(
+            resolve_default_computer_name(Some("a1b2c3d4e5f6"), None, None),
+            "Linux"
+        );
+        assert_eq!(
+            resolve_default_computer_name(Some("localhost"), Some("localhost.localdomain"), None),
+            "Linux"
+        );
+        assert_eq!(
+            resolve_default_computer_name(Some("agent-wechat-pod-1"), None, Some("workstation-01")),
+            "workstation-01"
+        );
+        assert_eq!(
+            resolve_default_computer_name(Some("my-ubuntu-pc"), None, None),
+            "my-ubuntu-pc"
         );
     }
 }

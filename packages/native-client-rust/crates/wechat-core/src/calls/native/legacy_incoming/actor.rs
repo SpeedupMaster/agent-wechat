@@ -35,6 +35,16 @@ const COMMAND_POLL_SLICE: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const COMMAND_POLL_SLICE: Duration = Duration::from_millis(10);
 
+#[cfg(not(test))]
+fn jitter_legacy_interval(base: Duration) -> Duration {
+    crate::pacing::jitter_duration_pct(base, 12)
+}
+
+#[cfg(test)]
+fn jitter_legacy_interval(base: Duration) -> Duration {
+    base
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Invited,
@@ -251,7 +261,7 @@ impl LegacyActor {
         match ring {
             IncomingRing::Ringing if !stopping => {
                 self.mailbox.unready_grace.clear();
-                if last_sync.elapsed() >= RING_SYNC_INTERVAL {
+                if last_sync.elapsed() >= jitter_legacy_interval(RING_SYNC_INTERVAL) {
                     *last_sync = Instant::now();
                     if self.poll_voip_sync()? {
                         return Ok(true);
@@ -327,7 +337,7 @@ impl LegacyActor {
             return self.finish_local_shutdown();
         }
         self.maybe_start_media()?;
-        if last_sync.elapsed() >= CONNECTED_SYNC_INTERVAL {
+        if last_sync.elapsed() >= jitter_legacy_interval(CONNECTED_SYNC_INTERVAL) {
             *last_sync = Instant::now();
             if self.poll_voip_sync()? {
                 self.stop_media();
@@ -339,7 +349,7 @@ impl LegacyActor {
             }
             self.maybe_start_media()?;
         }
-        if last_heartbeat.elapsed() >= HEARTBEAT_INTERVAL {
+        if last_heartbeat.elapsed() >= jitter_legacy_interval(HEARTBEAT_INTERVAL) {
             *last_heartbeat = Instant::now();
             let req = encode_voip_heartbeat_request(
                 &self.state,

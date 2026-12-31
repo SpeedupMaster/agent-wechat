@@ -619,9 +619,7 @@ impl Core {
         match capture(&mut state) {
             Ok(reply) => Ok(reply),
             Err(error) if auth_rejected(&error) => {
-                state = self
-                    .account_upstream(account)?
-                    .renew_session(&state, &self.computer_name())?;
+                state = self.renew_session_guarded(account, &state, "metadata_contacts")?;
                 capture(&mut state)
             }
             Err(error) => Err(error),
@@ -649,9 +647,7 @@ impl Core {
         match capture(&mut state) {
             Ok(source) => Ok(source),
             Err(error) if auth_rejected(&error) => {
-                state = self
-                    .account_upstream(account)?
-                    .renew_session(&state, &self.computer_name())?;
+                state = self.renew_session_guarded(account, &state, "metadata_openim_avatar")?;
                 capture(&mut state)
             }
             Err(error) => Err(error),
@@ -721,6 +717,17 @@ impl Core {
         hydration.take_unreadable(applied.unreadable);
         Ok(hydration)
     }
+    fn paced_metadata_contact_lookup(
+        &self,
+        account: &str,
+        ids: &[String],
+    ) -> Result<ContactHydration> {
+        self.pace_native_outbound_blocking(account, crate::pacing::OutboundClass::ContactLookup)?;
+        let outcome = self.metadata_contact_lookup(account, ids)?;
+        self.note_native_outbound_class(account, crate::pacing::OutboundClass::ContactLookup);
+        Ok(outcome)
+    }
+
     fn metadata_contact_lookup(&self, account: &str, ids: &[String]) -> Result<ContactHydration> {
         let outcome = if ids
             .iter()
@@ -945,7 +952,7 @@ impl Core {
                 .filter(|name| !progress.settled.contains(name))
                 .cloned()
                 .collect::<Vec<_>>();
-            for names in remaining.chunks(2) {
+            for names in remaining.chunks(20) {
                 if Instant::now() >= deadline {
                     let mut result =
                         bounded_catalog_result(count, page_index + 1, "contact_inventory");
@@ -956,7 +963,7 @@ impl Core {
                     return Ok(result);
                 }
                 self.metadata_check(account, operation, deadline)?;
-                let outcome = self.metadata_contact_lookup(account, names)?;
+                let outcome = self.paced_metadata_contact_lookup(account, names)?;
                 count += outcome.applied;
                 rejected_count = self.contact_unavailable(account)?.len();
                 let page = (id.as_str(), reply.value.usernames.as_slice());

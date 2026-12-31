@@ -13,8 +13,20 @@ use wechat_protocol::{
     crypto,
 };
 
-const RELAY_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(200);
+const RELAY_RETRANSMIT_INITIAL: Duration = Duration::from_millis(200);
+const RELAY_RETRANSMIT_MAX: Duration = Duration::from_millis(1_500);
 const MAX_EARLY_MEDIA_PACKETS: usize = 256;
+
+fn next_relay_retransmit(current: Duration) -> Duration {
+    let doubled = current.saturating_mul(2).min(RELAY_RETRANSMIT_MAX);
+    let base_ms = u64::try_from(doubled.as_millis()).unwrap_or(1_500);
+    let span = (base_ms / 8).max(1);
+    let random = crypto::random::<2>()
+        .map(|b| u64::from(u16::from_le_bytes(b)))
+        .unwrap_or(span);
+    let offset = random % (span * 2 + 1);
+    Duration::from_millis(base_ms.saturating_sub(span).saturating_add(offset))
+}
 const MAX_EARLY_DRAIN_PER_CALL: usize = MAX_EARLY_MEDIA_PACKETS * 4;
 
 /// Unix-epoch milliseconds truncated to 32 bits, as official clients put in check-in
@@ -184,6 +196,7 @@ fn connect_target_with_early(
         .context("Relay check-in preparation failed")?;
     submit(&socket, endpoint, &active_packet).context("Relay UDP send failed")?;
     let mut last_tx = Instant::now();
+    let mut retransmit_interval = RELAY_RETRANSMIT_INITIAL;
     // Timestamped handshake steps for `WX_CALL_VIDEO_TRACE=1`, to see how long the
     // relay takes to answer the first check-in.
     let trace = std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1");
@@ -201,7 +214,7 @@ fn connect_target_with_early(
     while !checkin.is_ready() {
         ensure!(current(), "Call stopped during relay setup");
         ensure!(clock() < 15_000, "Call relay deadline exceeded");
-        if last_tx.elapsed() >= RELAY_RETRANSMIT_INTERVAL {
+        if last_tx.elapsed() >= retransmit_interval {
             if checkin.room().merge_mode {
                 let header = epoch_ms32();
                 let body = epoch_ms32();
@@ -213,6 +226,7 @@ fn connect_target_with_early(
             }
             submit(&socket, endpoint, &active_packet).context("Relay UDP send failed")?;
             last_tx = Instant::now();
+            retransmit_interval = next_relay_retransmit(retransmit_interval);
             note("tx_retry");
         }
         match socket.recv_from(&mut buffer) {

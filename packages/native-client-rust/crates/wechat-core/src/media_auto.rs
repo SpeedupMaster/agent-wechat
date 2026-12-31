@@ -207,7 +207,12 @@ impl Core {
                 }
                 core.received_media_pass(&account).await;
                 drop(pass);
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                let sleep_for = if core.upstream.kind() == crate::upstream::UpstreamKind::Native {
+                    crate::pacing::jitter_duration_pct(Duration::from_secs(1), 25)
+                } else {
+                    Duration::from_secs(1)
+                };
+                tokio::time::sleep(sleep_for).await;
             }
         });
     }

@@ -297,7 +297,16 @@ pub(crate) fn prepare_video(source: &Path) -> Result<PreparedVideo> {
     let video_rate = source_rate.clamp(100_000, MAX_VIDEO_BITRATE);
     let mut command = ffmpeg(source);
     command
-        .args(["-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1"])
+        .args([
+            "-map",
+            "0:V:0",
+            "-map",
+            "0:a:0?",
+            "-map_metadata",
+            "-1",
+            "-map_metadata:s",
+            "-1",
+        ])
         .args([
             "-map_chapters",
             "-1",

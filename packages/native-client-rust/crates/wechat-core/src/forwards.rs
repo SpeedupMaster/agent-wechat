@@ -1381,6 +1381,12 @@ impl Core {
             if self.stopping.load(Ordering::Acquire) {
                 bail!(codes::FORWARD_OPERATION_INTERRUPTED);
             }
+            let pace_class = if idx == start_step {
+                crate::pacing::OutboundClass::Message
+            } else {
+                crate::pacing::OutboundClass::BatchStep
+            };
+            self.pace_native_outbound_class(account, pace_class).await?;
             // Copy a combined record's WeCom media to the WeChat CDN and save its final XML.
             match self
                 .prepare_combined_record(account, id, &mut plan, idx, &mut receipts, &cancel)

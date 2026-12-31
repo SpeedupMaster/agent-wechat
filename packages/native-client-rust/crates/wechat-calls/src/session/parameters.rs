@@ -78,14 +78,7 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
             7,
             std::thread::available_parallelism().map_or(1, usize::from) as u64,
         ),
-        p::uint(
-            8,
-            if video.is_some() && !conference {
-                3000
-            } else {
-                1500
-            },
-        ),
+        p::uint(8, 3000),
         p::bytes(9, b"x86_64"),
     ])?;
     Ok(VoiceParameters {
@@ -94,8 +87,8 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
         device,
         engine_capability: offer.engine_advertisement().to_vec(),
         channel_capability: offer.advertised_channel_identity().to_vec(),
-        network_type: if video.is_some() { 4 } else { 0 },
-        sim_type: if video.is_some() { 65_536 } else { 0 },
+        network_type: 4,
+        sim_type: 65_536,
         video_length: if video.is_some() {
             if conference {
                 640

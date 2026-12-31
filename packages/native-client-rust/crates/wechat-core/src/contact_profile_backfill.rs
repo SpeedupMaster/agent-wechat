@@ -127,7 +127,21 @@ impl Core {
                         .retain(|name| failures.get(name).copied().unwrap_or(0) < MAX_ATTEMPTS);
                 }
                 job.retries = job.retries.saturating_add(1);
-                job.not_before = now + (30i64 << (job.retries.min(8) - 1)).min(3600);
+                let base_delay = (30i64 << (job.retries.min(8) - 1)).min(3600);
+                let delay = if self.upstream.kind() == crate::upstream::UpstreamKind::Native {
+                    i64::try_from(
+                        crate::pacing::jitter_duration_pct(
+                            Duration::from_secs(base_delay as u64),
+                            20,
+                        )
+                        .as_secs(),
+                    )
+                    .unwrap_or(base_delay)
+                    .max(1)
+                } else {
+                    base_delay
+                };
+                job.not_before = now + delay;
                 job.last_error = pass.error;
             }
             job.failures.retain(|name, _| job.pending.contains(name));
@@ -161,15 +175,46 @@ impl Core {
                 pass.reached = true;
                 pass.settled = answer.settled;
             }
-            Err(error) if batch.len() == 1 => pass.error = Some(reason(error)),
+            Err(error)
+                if batch.len() == 1
+                    || authentication_required(&error)
+                    || wechat_protocol::is_rate_limited(&error)
+                    || error
+                        .chain()
+                        .any(|c| c.is::<wechat_protocol::transport::TransportError>()) =>
+            {
+                self.note_native_rate_limit(account, &error);
+                pass.error = Some(reason(error));
+            }
             Err(_) => {
                 for name in batch {
+                    if self
+                        .pace_native_outbound_blocking(
+                            account,
+                            crate::pacing::OutboundClass::ContactLookup,
+                        )
+                        .is_err()
+                    {
+                        break;
+                    }
                     match self.refresh_contact_snapshot(account, std::slice::from_ref(name)) {
                         Ok(answer) => {
+                            self.note_native_outbound_class(
+                                account,
+                                crate::pacing::OutboundClass::ContactLookup,
+                            );
                             pass.reached = true;
                             pass.settled.extend(answer.settled);
                         }
-                        Err(error) => pass.error = Some(reason(error)),
+                        Err(error) => {
+                            self.note_native_rate_limit(account, &error);
+                            let fatal = authentication_required(&error)
+                                || wechat_protocol::is_rate_limited(&error);
+                            pass.error = Some(reason(error));
+                            if fatal {
+                                break;
+                            }
+                        }
                     }
                 }
             }

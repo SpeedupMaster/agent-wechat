@@ -98,6 +98,14 @@ pub async fn run_download(r: &Remote, args: FavoriteDownloadArgs) -> Result<Valu
         ));
     }
     let favorite_ids = downloads_cli::deduplicate_ordered(&args.favorite_ids);
+    const MAX_FAVORITE_DOWNLOADS: usize = 100;
+    if favorite_ids.len() > MAX_FAVORITE_DOWNLOADS {
+        return Err(outcome::failure(
+            2,
+            "invalid_configuration_or_input",
+            &format!("at most {MAX_FAVORITE_DOWNLOADS} favorite IDs may be downloaded at once"),
+        ));
+    }
     let quality = if args.standard {
         DownloadQuality::Standard
     } else {

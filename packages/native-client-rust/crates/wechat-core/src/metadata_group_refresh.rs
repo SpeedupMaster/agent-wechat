@@ -38,8 +38,7 @@ impl Core {
             // when the saved one changed since it started.
             Err(error) if auth_rejected(&error) => {
                 let state = self.account_state(account)?;
-                let state = upstream.renew_session(&state, &self.computer_name())?;
-                self.save_state(account, &state)?;
+                let _ = self.renew_session_guarded(account, &state, "metadata_group_detail")?;
                 read()
             }
             reply => reply,
@@ -72,7 +71,7 @@ impl Core {
         let upstream = self.account_upstream(account)?;
         let reply = match upstream.lookup_room_receipt(&mut state, &group_id, version) {
             Err(error) if auth_rejected(&error) => {
-                state = upstream.renew_session(&state, &self.computer_name())?;
+                state = self.renew_session_guarded(account, &state, "metadata_group_roster")?;
                 upstream.lookup_room_receipt(&mut state, &group_id, version)
             }
             reply => reply,

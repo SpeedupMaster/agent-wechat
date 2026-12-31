@@ -468,11 +468,17 @@ impl Core {
         group: Option<&str>,
     ) -> Result<Value> {
         if is_wecom(query) {
-            return self.search_wecom_contact(account, query, group).await;
+            self.pace_native_outbound_class(account, crate::pacing::OutboundClass::SocialWrite)
+                .await?;
+            let result = self.search_wecom_contact(account, query, group).await;
+            self.note_native_outbound_class(account, crate::pacing::OutboundClass::SocialWrite);
+            return result;
         }
         ensure!(group.is_none(), codes::WECOM_CONTACT_REQUIRED);
+        self.pace_native_outbound_class(account, crate::pacing::OutboundClass::SocialWrite)
+            .await?;
         let query = query.to_owned();
-        self.session_request(account,"contact_search",|fence|async move{
+        let outcome = self.session_request(account,"contact_search",|fence|async move{
             let guard=self.lock_account(account).await?;let core=self.clone();let account=account.to_owned();blocking(move||{
                 let mut permit=crate::account_network::AccountNetworkPermit {guard:Some(guard),runtime:tokio::runtime::Handle::current()};let mut state=core.session_state(&account,&fence)?;let expected=core.store.runtime(&account,"account-state")?.context(codes::AUTH_REQUIRED)?;let desired=core.store.runtime(&account,"desired")?;
                 let rpc=wechat_protocol::contact_search_request(&state,&query)?;let raw=permit.transfer(&core,&account,||core.native_request(&account,&mut state,async |r| r.contact_rpc_raw(&rpc).await))?;
@@ -488,7 +494,12 @@ impl Core {
                 let reference=if recipient.target.ticket.is_empty() { None } else { Some(URL_SAFE_NO_PAD.encode(core.vault.seal(&account,"contact-recipient",&serde_json::to_vec(&recipient)?)?)) };
                 Ok(json!({"displayName":query,"recipientRef":reference,"expiresAt":expires,"source":"wechat","request":existing,"contactId":contact_id}))
             }).await
-        }).await
+        }).await;
+        if let Err(ref error) = outcome {
+            self.note_native_rate_limit(account, error);
+        }
+        self.note_native_outbound_class(account, crate::pacing::OutboundClass::SocialWrite);
+        outcome
     }
     /// Seal a received personal or WeCom card's server-issued target & ticket into the same
     /// session-bound `recipientRef` handle accepted by `POST /contact-requests`.

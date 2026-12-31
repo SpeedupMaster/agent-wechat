@@ -149,7 +149,8 @@ fn decode_ack(
     size: StickerChunkSize,
 ) -> Result<StickerSendAcknowledgement> {
     let fields = p::decode(raw)?;
-    ensure!(p::base_code(&fields)? == 0, "sticker_send_rejected");
+    crate::errors::ServiceRejected::check(crate::errors::Service::Sticker, p::base_code(&fields)?)
+        .context("sticker_send_rejected")?;
     ensure!(
         p::scalar(&fields, 2)? == 1 && fields.iter().filter(|f| f.number == 3).count() == 1,
         "sticker_send_reply_mismatch"

@@ -359,6 +359,10 @@ impl Actor {
             )
         };
         parameters.apply_offer(&offer);
+        if let Some(cloud_id) = crate::pacing::stable_cloud_device_id(&self.state.device.device_id)
+        {
+            parameters.cloud_device_id = cloud_id;
+        }
         let account = &self.worker.lease.authority().account_id;
         let cached = self.inner.cached_app_session(account, self.authority);
         let cached_app = cached.is_some();

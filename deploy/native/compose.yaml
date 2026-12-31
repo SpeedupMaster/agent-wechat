@@ -8,6 +8,10 @@ services:
     # Initial native daemon accepts loopback only. Other local clients/tunnel can
     # reach host 127.0.0.1:6174; no unauthenticated bridge/public port is enabled.
     network_mode: host
+    # Optional stable device name override (recommended if removing `network_mode: host`
+    # so random container hostnames are not reported to WeChat):
+    # environment:
+    #   AGENT_WECHAT_COMPUTER_NAME: linux-workstation
     # Uncomment `pid: host` when bind-mounting an existing host official profile
     # (`--official`) so the single-writer guard can inspect host `/proc` PIDs/FDs
     # and refuse takeover while the official desktop WeChat client is running.

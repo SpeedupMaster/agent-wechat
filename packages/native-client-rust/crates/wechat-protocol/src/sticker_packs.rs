@@ -159,9 +159,13 @@ pub fn sticker_pack_list_request(
 }
 /// Decode list completion from BaseResponse.Ret, preserving a restart outcome.
 pub fn decode_sticker_pack_page(raw: &[u8]) -> Result<StickerPackPage> {
+    use anyhow::Context as _;
     let fields = p::decode(raw)?;
     let code = p::base_code(&fields)?;
-    ensure!(matches!(code, 0 | 2 | 3), "sticker_pack_list_rejected");
+    if !matches!(code, 0 | 2 | 3) {
+        crate::errors::ServiceRejected::check(crate::errors::Service::Sticker, code)
+            .context("sticker_pack_list_rejected")?;
+    }
     let items = repeated(&fields, 4)?
         .into_iter()
         .map(|raw| summary(raw, false))
@@ -191,8 +195,10 @@ pub fn sticker_pack_detail_request(state: &AccountState, id: &str) -> Result<Vec
 }
 /// Decode a detail and its per-item extension, checking requested product identity.
 pub fn decode_sticker_pack_detail(raw: &[u8], expected: &str) -> Result<StickerPackDetail> {
+    use anyhow::Context as _;
     let fields = p::decode(raw)?;
-    ensure!(p::base_code(&fields)? == 0, "sticker_pack_detail_rejected");
+    crate::errors::ServiceRejected::check(crate::errors::Service::Sticker, p::base_code(&fields)?)
+        .context("sticker_pack_detail_rejected")?;
     let summary = summary(p::data(&fields, 2)?, true)?;
     ensure!(summary.id == expected, "sticker_pack_identity_mismatch");
     let mut items = vec![];
@@ -227,11 +233,10 @@ pub fn sticker_pack_captions_request(state: &AccountState, id: &str) -> Result<V
 }
 /// Decode captions by MD5/language rather than assuming positional correspondence.
 pub fn decode_sticker_pack_captions(raw: &[u8]) -> Result<StickerPackCaptions> {
+    use anyhow::Context as _;
     let fields = p::decode(raw)?;
-    ensure!(
-        p::base_code(&fields)? == 0,
-        "sticker_pack_captions_rejected"
-    );
+    crate::errors::ServiceRejected::check(crate::errors::Service::Sticker, p::base_code(&fields)?)
+        .context("sticker_pack_captions_rejected")?;
     let mut items = vec![];
     for raw in repeated(&fields, 3)? {
         let fields = p::decode(raw)?;
@@ -284,11 +289,10 @@ pub fn sticker_pack_acquisition_request(state: &AccountState, id: &str) -> Resul
 /// Decode the response-bound file-ID, AES key and exact plaintext archive size.
 /// The result contains credentials and must not appear in logs or public results.
 pub fn decode_sticker_pack_acquisition(raw: &[u8]) -> Result<crate::media::MediaDescriptor> {
+    use anyhow::Context as _;
     let fields = p::decode(raw)?;
-    ensure!(
-        p::base_code(&fields)? == 0,
-        "sticker_pack_acquisition_rejected"
-    );
+    crate::errors::ServiceRejected::check(crate::errors::Service::Sticker, p::base_code(&fields)?)
+        .context("sticker_pack_acquisition_rejected")?;
     let locator = p::decode(p::data(&fields, 2)?)?;
     let file_id = string(&locator, 1)?;
     let key = string(&locator, 2)?;

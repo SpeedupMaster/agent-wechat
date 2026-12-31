@@ -227,6 +227,15 @@ impl Core {
             result.transfer_status = Some(status(before.state));
             return Ok(result);
         }
+        if self.upstream.kind() == crate::upstream::UpstreamKind::Native
+            && !self.stopping.load(Ordering::Acquire)
+        {
+            let delay = crate::pacing::sample_range_ms(
+                crate::pacing::TRANSFER_ACT_MIN_MS,
+                crate::pacing::TRANSFER_ACT_MAX_MS,
+            );
+            std::thread::sleep(delay);
+        }
         result.sent = true;
         let replied = match remote(Call::Act) {
             Ok(Remote::Action(reply)) if !reply.result.succeeded() => {

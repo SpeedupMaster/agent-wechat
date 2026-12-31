@@ -2,5 +2,8 @@ schemaVersion = 1
 listen = "127.0.0.1:6174"
 dataDir = "/var/lib/agent-wechat"
 tokenFile = "/run/secrets/wechat-api-token"
+# Set a stable desktop computer name when running in bridged containers or K8s so
+# container restarts do not rotate random 12-hex hostnames on the same device ID:
+# computerName = "linux-workstation"
 # Optional compatibility override for the supported build's bundled MMKV format constant:
 # profileFormatKeyFile = "/run/secrets/wechat-profile-format-key"

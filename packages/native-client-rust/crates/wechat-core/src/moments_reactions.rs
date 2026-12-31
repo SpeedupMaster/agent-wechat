@@ -289,7 +289,9 @@ impl Core {
     pub async fn like_moment(self: &Arc<Self>, account: &str, id: &str) -> Result<Moment> {
         let id = parse_id(id)?;
         self.store.account(account)?;
-        async {
+        self.pace_native_outbound_class(account, crate::pacing::OutboundClass::Message)
+            .await?;
+        let outcome = async {
             let post = self.live_moment_post(account, id).await?;
             let (_, nickname) = self.moments_self(account).await?;
             let create_time = now();
@@ -345,7 +347,12 @@ impl Core {
             self.stored_moment_payload(account, id).await
         }
         .await
-        .map_err(coded)
+        .map_err(coded);
+        if let Err(ref error) = outcome {
+            self.note_native_rate_limit(account, error);
+        }
+        self.note_native_outbound_class(account, crate::pacing::OutboundClass::Message);
+        outcome
     }
 
     /// Take this account's like back. It is sent whatever the stored post
@@ -354,7 +361,9 @@ impl Core {
     pub async fn unlike_moment(self: &Arc<Self>, account: &str, id: &str) -> Result<Moment> {
         let id = parse_id(id)?;
         self.store.account(account)?;
-        async {
+        self.pace_native_outbound_class(account, crate::pacing::OutboundClass::Message)
+            .await?;
+        let outcome = async {
             self.live_moment_post(account, id).await?;
             let (own, _) = self.moments_self(account).await?;
             self.remove_from_moment(account, id, ObjectOp::Unlike, MomentEdit::RemoveLike(own))
@@ -362,7 +371,12 @@ impl Core {
             self.stored_moment_payload(account, id).await
         }
         .await
-        .map_err(coded)
+        .map_err(coded);
+        if let Err(ref error) = outcome {
+            self.note_native_rate_limit(account, error);
+        }
+        self.note_native_outbound_class(account, crate::pacing::OutboundClass::Message);
+        outcome
     }
 
     /// Delete one of this account's comments, named by the decimal ID the API

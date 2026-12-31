@@ -624,6 +624,7 @@ async fn async_transport_reuses_short_ticket_persists_cookie_and_enforces_fences
                 Err(anyhow::Error::new(
                     crate::transport::TransportError::Timeout,
                 )),
+                Err(anyhow::anyhow!("shortlink rejected")),
             ]
             .into_iter()
             .collect(),
@@ -711,7 +712,16 @@ async fn async_transport_reuses_short_ticket_persists_cookie_and_enforces_fences
         vec![(vec![], b"c1".to_vec()), (b"c1".to_vec(), b"c2".to_vec())]
     );
 
-    // Transport failure invalidates cached short-link ticket without retrying.
+    // Transient transport timeout preserves cached short-link tickets so the
+    // next call avoids unnecessary long-link handshakes; a non-transient error
+    // invalidates the cached short-link entry.
+    assert!(client.heartbeat(&[]).await.is_err());
+    assert!(client
+        .owned_account()
+        .unwrap()
+        .short_link
+        .get_at_ms("long.weixin.qq.com", 100)
+        .is_some());
     assert!(client.heartbeat(&[]).await.is_err());
     assert!(client
         .owned_account()

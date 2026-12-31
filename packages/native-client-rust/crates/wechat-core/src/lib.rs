@@ -118,6 +118,7 @@ mod official_account_menus;
 mod official_account_messages;
 mod official_account_search;
 mod official_account_types;
+mod pacing;
 mod official_accounts;
 pub use mention_send::{TextMentionPosition, TextMentions};
 pub use official_account_manage::{

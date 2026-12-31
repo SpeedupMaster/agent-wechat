@@ -414,8 +414,13 @@ fn is_official_wechat_process(comm: &str, args: &[String]) -> bool {
     {
         return false;
     }
-    matches!(comm_lower.as_str(), "wechat" | "weixin" | "wechat-app")
-        || matches!(argv0.as_str(), "wechat" | "weixin" | "wechat-app")
+    matches!(
+        comm_lower.as_str(),
+        "wechat" | "xwechat" | "weixin" | "wechat-app" | "wechat-universal"
+    ) || matches!(
+        argv0.as_str(),
+        "wechat" | "xwechat" | "weixin" | "wechat-app" | "wechat-universal"
+    )
 }
 
 #[cfg(target_os = "linux")]

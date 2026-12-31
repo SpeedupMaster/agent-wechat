@@ -85,7 +85,8 @@ pub mod chat_history;
 mod client;
 mod errors;
 pub use errors::{
-    is_session_rejected, AccountInterrupted, CdnHttpStatus, Service, ServiceRejected,
+    is_force_logout, is_rate_limited, is_risk_control, is_session_rejected, AccountInterrupted,
+    CdnHttpStatus, Service, ServiceRejected,
 };
 mod lan_login;
 pub use lan_login::login_lan_error_reason;

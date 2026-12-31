@@ -328,6 +328,12 @@ impl Core {
         self.write_sticker_message_cache(account, id, &plan, &bytes)?;
         let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
         while plan.server_id.is_none() {
+            if plan.offset == 0 && plan.probe {
+                self.pace_native_outbound_blocking(
+                    account,
+                    crate::pacing::OutboundClass::Message,
+                )?;
+            }
             self.phase_media(account, id, "submitting")?;
             plan.submitted = true;
             self.save_sticker_send_plan(account, id, &plan)?;

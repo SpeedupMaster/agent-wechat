@@ -245,6 +245,21 @@ impl SessionCore {
         self.record_pending.extend_from_slice(chunk);
         Ok(())
     }
+
+    fn seal_close_notify(&mut self) -> Result<Vec<u8>> {
+        let wire = seal(
+            0x15,
+            &section(&[0, 1, 1]),
+            &self.traffic.client_key,
+            &self.traffic.client_iv,
+            self.outgoing,
+        )?;
+        self.outgoing = self
+            .outgoing
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Sequence exhausted"))?;
+        Ok(wire)
+    }
 }
 
 struct HandshakeClient {
@@ -757,8 +772,12 @@ impl AsyncSession {
         }
     }
 
-    /// Best-effort graceful close of the underlying stream.
+    /// Best-effort graceful close of the underlying stream, transmitting an
+    /// encrypted MMTLS `0x15` close-notify alert before closing TCP.
     pub async fn close(mut self) -> Result<()> {
+        if let Ok(alert) = self.core.seal_close_notify() {
+            let _ = self.stream.write_all(&alert, Duration::from_secs(2)).await;
+        }
         self.stream.close().await
     }
 }

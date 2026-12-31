@@ -511,6 +511,21 @@ impl Core {
         .await
     }
 
+    fn mark_pending_batch_item_cancelled(item: &mut MediaBatchItemOutcome) {
+        item.state = Item::Cancelled;
+        item.reason = Some(codes::MEDIA_CANCELLED.as_str().into());
+        item.retryable = true;
+    }
+
+    async fn pace_batch_step(&self, account: &str, index: usize) -> Result<()> {
+        let class = if index == 0 {
+            crate::pacing::OutboundClass::Message
+        } else {
+            crate::pacing::OutboundClass::BatchStep
+        };
+        self.pace_native_outbound_class(account, class).await
+    }
+
     /// Send each pending item in order. Returns [`BatchRun::Paused`] when the batch must stop and
     /// resume later.
     async fn send_batch_items(
@@ -554,16 +569,14 @@ impl Core {
             }
             if cancel.load(Ordering::SeqCst) && result.items[index].state == Item::Pending {
                 // Not started in this run; an item being sent is cancelled through its own job.
-                let item = &mut result.items[index];
-                item.state = Item::Cancelled;
-                item.reason = Some(codes::MEDIA_CANCELLED.as_str().into());
-                item.retryable = true;
+                Self::mark_pending_batch_item_cancelled(&mut result.items[index]);
                 continue;
             }
             if self.stopping.load(Ordering::Acquire) {
                 self.pause_batch_on_stop(account, id, plan).await;
                 return Ok(BatchRun::Paused);
             }
+            self.pace_batch_step(account, index).await?;
             let item_state = result.items[index].state;
             let suppressed = *auto_retries_suppressed;
             let (core, owned, job, batch) = (

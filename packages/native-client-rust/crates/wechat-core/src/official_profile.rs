@@ -96,13 +96,47 @@ fn selected_home(path: &Path, explicit: bool) -> Result<(PathBuf, Option<PathBuf
 
 #[cfg(any(target_os = "linux", test))]
 fn is_official_wechat_comm(comm: &str) -> bool {
-    matches!(comm.trim(), "wechat" | "xwechat")
+    let lower = comm.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "wechat" | "xwechat" | "weixin" | "wechat-app" | "wechat-universal"
+    )
 }
 
 #[cfg(target_os = "linux")]
-fn proc_comm_is_official_wechat(proc_dir: &Path) -> bool {
-    std::fs::read_to_string(proc_dir.join("comm"))
+fn proc_is_official_wechat(proc_dir: &Path) -> bool {
+    if std::fs::read_to_string(proc_dir.join("comm"))
         .is_ok_and(|comm| is_official_wechat_comm(&comm))
+    {
+        return true;
+    }
+    if let Ok(raw) = std::fs::read(proc_dir.join("cmdline")) {
+        if let Some(argv0) = raw.split(|b| *b == 0).next() {
+            if let Ok(text) = std::str::from_utf8(argv0) {
+                let base = Path::new(text)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(text);
+                if is_official_wechat_comm(base) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn proc_maps_reference_profile(proc_dir: &Path, home: &Path) -> bool {
+    let Ok(maps) = std::fs::read_to_string(proc_dir.join("maps")) else {
+        return false;
+    };
+    let Some(prefix) = home.to_str() else {
+        return false;
+    };
+    maps.lines().any(|line| {
+        line.contains(prefix) && (line.contains("global_config") || line.contains("db_storage"))
+    })
 }
 
 // This supplements the ownership lease. The official app does not honor our lock;
@@ -147,16 +181,13 @@ fn reject_open_profile(home: &Path) -> Result<()> {
         if pid == std::process::id() {
             continue;
         }
+        if proc_is_official_wechat(&process.path())
+            || proc_maps_reference_profile(&process.path(), home)
+        {
+            bail!(codes::OFFICIAL_PROFILE_IN_USE);
+        }
         let fds = match std::fs::read_dir(process.path().join("fd")) {
             Ok(fds) => fds,
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                // `/proc/<pid>/comm` is world-readable (0444) even when another
-                // UID owns the process and hides `/proc/<pid>/fd`.
-                if proc_comm_is_official_wechat(&process.path()) {
-                    bail!(codes::OFFICIAL_PROFILE_IN_USE);
-                }
-                continue;
-            }
             Err(_) => continue,
         };
         for fd in fds.flatten() {

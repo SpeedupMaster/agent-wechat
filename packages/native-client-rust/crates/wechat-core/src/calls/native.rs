@@ -1683,6 +1683,9 @@ fn run_control(
         )
     };
     parameters.apply_offer(&voice_offer);
+    if let Some(cloud_id) = crate::pacing::stable_cloud_device_id(&state.device.device_id) {
+        parameters.cloud_device_id = cloud_id;
+    }
     if worker.is_conference() {
         inner.invalidate_app_session(account);
         return conference::run(

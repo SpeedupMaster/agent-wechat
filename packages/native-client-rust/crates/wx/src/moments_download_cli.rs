@@ -154,6 +154,14 @@ struct PlannedMomentItem {
 /// Runs `wx moments download <ID>...`.
 pub async fn run_download(r: &Remote, args: MomentDownloadArgs) -> Result<Value> {
     let ids = downloads_cli::deduplicate_ordered(&args.ids);
+    const MAX_MOMENT_DOWNLOADS: usize = 100;
+    if ids.len() > MAX_MOMENT_DOWNLOADS {
+        return Err(outcome::failure(
+            2,
+            "invalid_configuration_or_input",
+            &format!("at most {MAX_MOMENT_DOWNLOADS} moment IDs may be downloaded at once"),
+        ));
+    }
     let variant = if args.thumb {
         MomentDownloadVariant::Thumb
     } else {

@@ -20,7 +20,8 @@ pub const MAX_CHANNELS_VIDEO_BYTES: usize = super::MAX_VIDEO_DOWNLOAD_BYTES;
 const VIDEO_HOST: &str = "finder.video.qq.com";
 /// Host the detail reply uses for the same objects; the player rewrites it to [`VIDEO_HOST`].
 const LEGACY_HOST: &str = "wxapp.tc.qq.com";
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 MicroMessenger";
+/// Linux x86_64 desktop client version (`0xf2740d1a`, 4.1.13.26) used for WebView UA parity.
+const LINUX_CLIENT_VERSION: u32 = (-227_271_398_i32) as u32;
 const REFERER: &str = "https://channels.weixin.qq.com/";
 /// Leading bytes buffered at offset 0 before validating a streamed MP4 header.
 const CONTAINER_PROBE_BYTES: usize = 64 * 1024;
@@ -250,8 +251,12 @@ fn parse_content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
 
 fn channels_request_headers(range: Option<(u64, Option<u64>)>) -> Vec<(String, String)> {
     let mut headers = vec![
+        ("Accept".into(), "*/*".into()),
         ("Accept-Encoding".into(), "identity".into()),
-        ("User-Agent".into(), USER_AGENT.into()),
+        (
+            "User-Agent".into(),
+            crate::webview_a8key::webview_user_agent(LINUX_CLIENT_VERSION),
+        ),
         ("Referer".into(), REFERER.into()),
     ];
     if let Some((start, end)) = range {

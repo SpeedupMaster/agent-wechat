@@ -276,10 +276,14 @@ fn store_prelogin_session(
     })
 }
 
-fn invalidate_prelogin_session(transport: &ProtocolTransport, long_host: &str) {
+fn invalidate_prelogin_session_on_error(
+    transport: &ProtocolTransport,
+    long_host: &str,
+    error: &anyhow::Error,
+) {
     with_prelogin_cache(|entries| {
         if let Some(entry) = entries.iter().find(|entry| entry.matches(transport)) {
-            entry.cache.invalidate_host(long_host);
+            entry.cache.invalidate_host_on_error(long_host, error);
         }
     });
 }
@@ -343,8 +347,8 @@ where
         &*transport.clock,
     )
     .await
-    .inspect_err(|_| {
-        invalidate_prelogin_session(transport, input.long_host);
+    .inspect_err(|error| {
+        invalidate_prelogin_session_on_error(transport, input.long_host, error);
     })?;
     decode_step(&reply, input.cgi, profile.version, |payload| {
         prepared.decrypt_reply(payload)

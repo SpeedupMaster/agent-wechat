@@ -12,8 +12,22 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 const REPLY_OFFSET: u32 = 1_000_000_000;
 const NOOP: u32 = 6;
 const NOOP_SEQUENCE: u32 = u32::MAX;
-const KEEPALIVE_INTERVAL_MS: u64 = 30_000;
+/// Base idle interval before sending a long-link NOOP keepalive (3.5 min,
+/// matching official Mars smart-heartbeat cadence instead of 30s bursts).
+const KEEPALIVE_INTERVAL_MS: u64 = 210_000;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
+
+/// Apply ±15% randomized jitter around [`KEEPALIVE_INTERVAL_MS`].
+fn sample_keepalive_interval_ms() -> u64 {
+    let span = KEEPALIVE_INTERVAL_MS * 15 / 100;
+    let random = crate::crypto::random::<8>()
+        .map(u64::from_le_bytes)
+        .unwrap_or(span);
+    let offset = random % (span.saturating_mul(2).saturating_add(1));
+    KEEPALIVE_INTERVAL_MS
+        .saturating_sub(span)
+        .saturating_add(offset)
+}
 
 /// How `rpc` writes its request packet.
 #[derive(Clone, Copy)]
@@ -276,13 +290,14 @@ impl Inbox {
 fn should_send_keepalive(
     now_ms: u64,
     last_keepalive_ms: u64,
+    interval_ms: u64,
     noop_sent_ms: Option<u64>,
 ) -> Result<bool> {
     ensure!(
         noop_sent_ms.is_none_or(|sent| now_ms.saturating_sub(sent) < KEEPALIVE_TIMEOUT_MS),
         "Native keepalive timed out"
     );
-    Ok(now_ms.saturating_sub(last_keepalive_ms) >= KEEPALIVE_INTERVAL_MS && noop_sent_ms.is_none())
+    Ok(now_ms.saturating_sub(last_keepalive_ms) >= interval_ms && noop_sent_ms.is_none())
 }
 
 fn next_sequence(sequence: &mut u32) -> Result<u32> {
@@ -300,6 +315,7 @@ pub(crate) struct AsyncConnection {
     timeout: Duration,
     sequence: u32,
     last_keepalive_ms: u64,
+    keepalive_interval_ms: u64,
     inbox: Inbox,
 }
 
@@ -327,6 +343,7 @@ impl AsyncConnection {
             timeout,
             sequence: 1,
             last_keepalive_ms: now,
+            keepalive_interval_ms: sample_keepalive_interval_ms(),
             inbox: Inbox::default(),
         })
     }
@@ -337,12 +354,18 @@ impl AsyncConnection {
 
     async fn keepalive(&mut self) -> Result<()> {
         let now = self.clock.monotonic_ms();
-        if should_send_keepalive(now, self.last_keepalive_ms, self.inbox.noop_sent_ms)? {
+        if should_send_keepalive(
+            now,
+            self.last_keepalive_ms,
+            self.keepalive_interval_ms,
+            self.inbox.noop_sent_ms,
+        )? {
             self.session
                 .send_application(NOOP, NOOP_SEQUENCE, &[])
                 .await?;
             self.inbox.noop_sent_ms = Some(now);
             self.last_keepalive_ms = now;
+            self.keepalive_interval_ms = sample_keepalive_interval_ms();
         }
         Ok(())
     }
@@ -462,7 +485,7 @@ impl AsyncConnection {
         scene: u32,
         before_submit: impl FnOnce() -> Result<()>,
     ) -> Result<wire::SyncBatch> {
-        ensure!([1, 6, 7].contains(&scene), "Unsupported sync scene");
+        ensure!([1, 3, 4, 6, 7].contains(&scene), "Unsupported sync scene");
         let sent = if cursor.is_empty() { &[0][..] } else { cursor };
         let request = wire::sync_request(sent, &state.device.device_type, scene)?;
         wire::decode_sync(
@@ -513,6 +536,7 @@ impl AsyncConnection {
             timeout: Duration::from_secs(5),
             sequence: 1,
             last_keepalive_ms: now,
+            keepalive_interval_ms: KEEPALIVE_INTERVAL_MS,
             inbox: Inbox::default(),
         }
     }
@@ -990,6 +1014,7 @@ mod tests {
             timeout: Duration::from_secs(5),
             sequence: 1,
             last_keepalive_ms: 1_000,
+            keepalive_interval_ms: KEEPALIVE_INTERVAL_MS,
             inbox: Inbox::default(),
         };
 
@@ -1026,13 +1051,13 @@ mod tests {
             }
         );
 
-        // Advance past keepalive interval (30s): poll sends NOOP and returns None on idle timeout.
-        clock.0.store(35_000, Ordering::Release);
+        // Advance past keepalive interval (210s): poll sends NOOP and returns None on idle timeout.
+        clock.0.store(215_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
         assert_eq!(writes.lock().unwrap().len(), 2); // heartbeat + NOOP
 
         // Advance past NOOP reply timeout (15s): next poll fails closed.
-        clock.0.store(55_000, Ordering::Release);
+        clock.0.store(235_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.is_err());
 
         conn.close().await.unwrap();
@@ -1154,13 +1179,13 @@ mod tests {
         );
         assert_eq!(writes.lock().unwrap().len(), 1);
 
-        // At t=60s (20s after last receive), still idle < 30s -> no NOOP.
-        clock.0.store(60_000, Ordering::Release);
+        // At t=200s (160s after last receive), still idle < 210s -> no NOOP.
+        clock.0.store(200_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
         assert_eq!(writes.lock().unwrap().len(), 1);
 
-        // At t=70s (30s after last receive), true idle triggers NOOP.
-        clock.0.store(70_000, Ordering::Release);
+        // At t=250s (210s after last receive), true idle triggers NOOP.
+        clock.0.store(250_000, Ordering::Release);
         assert!(conn.poll(Duration::from_secs(1)).await.unwrap().is_none());
         assert_eq!(writes.lock().unwrap().len(), 2);
         let noop_wire = writes.lock().unwrap()[1].clone();

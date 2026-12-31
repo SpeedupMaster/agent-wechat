@@ -197,13 +197,25 @@ impl Core {
                             guard: Some(guard),
                             runtime: tokio::runtime::Handle::current(),
                         };
-                        worker.execute_group(&account, &operation, |state, rpc| {
+                        worker.pace_native_outbound_blocking(
+                            &account,
+                            crate::pacing::OutboundClass::SocialWrite,
+                        )?;
+                        let outcome = worker.execute_group(&account, &operation, |state, rpc| {
                             permit.transfer(&worker, &account, || {
                                 worker
                                     .account_upstream(&account)?
                                     .group_mutation_raw(state, rpc)
                             })
-                        })?;
+                        });
+                        if let Err(ref error) = outcome {
+                            worker.note_native_rate_limit(&account, error);
+                        }
+                        worker.note_native_outbound_class(
+                            &account,
+                            crate::pacing::OutboundClass::SocialWrite,
+                        );
+                        outcome?;
                         Ok(())
                     })
                     .await

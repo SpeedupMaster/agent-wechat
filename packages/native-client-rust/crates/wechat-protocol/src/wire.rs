@@ -721,8 +721,8 @@ pub struct ContactRecord {
 }
 pub fn contact_request(state: &AccountState, usernames: &[String]) -> Result<Vec<u8>> {
     ensure!(
-        !usernames.is_empty() && usernames.len() <= 2,
-        "Supported contact batch is 1 or 2 identities"
+        !usernames.is_empty() && usernames.len() <= 50,
+        "Supported contact batch is 1 to 50 identities"
     );
     let mut seen = HashSet::new();
     let mut fields = vec![
@@ -1044,8 +1044,8 @@ pub struct AvatarBytes {
 }
 pub fn avatar_request(state: &AccountState, usernames: &[String]) -> Result<Vec<u8>> {
     ensure!(
-        !usernames.is_empty() && usernames.len() <= 2,
-        "Supported avatar batch is 1 or 2 identities"
+        !usernames.is_empty() && usernames.len() <= 50,
+        "Supported avatar batch is 1 to 50 identities"
     );
     let mut parts = vec![
         p::bytes(1, &base_request(&state.device, state.uin, 0)?),

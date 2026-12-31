@@ -674,10 +674,7 @@ impl Core {
             let chunk = match reply {
                 Ok(chunk) => chunk,
                 Err(error) if !renewed && is_media_auth_rejected(&error) => {
-                    state = self
-                        .account_upstream(account)?
-                        .renew_session(&state, &self.computer_name())?;
-                    self.save_state(account, &state)?;
+                    state = self.renew_session_guarded(account, &state, "media_download")?;
                     renewed = true;
                     continue;
                 }

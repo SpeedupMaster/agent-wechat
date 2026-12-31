@@ -38,8 +38,12 @@ impl Renewal {
     }
 }
 
+pub(crate) fn force_logout_rejected(error: &anyhow::Error) -> bool {
+    wechat_protocol::is_force_logout(error)
+}
+
 pub(crate) fn authentication_required(error: &anyhow::Error) -> bool {
-    auth_rejected(error) || codes::AUTH_REQUIRED.is_in(error)
+    auth_rejected(error) || force_logout_rejected(error) || codes::AUTH_REQUIRED.is_in(error)
 }
 
 impl Core {
@@ -401,9 +405,12 @@ impl Core {
         {
             return Ok(false);
         }
-        // Only a rejection from WeChat is renewed. A local `auth_required`
-        // means no usable session was there to renew.
-        let renewal = if auth_rejected(error) {
+        let force_logout = force_logout_rejected(error);
+        // Only a recoverable `-13` rejection from WeChat is renewed. A hard
+        // force-logout/risk-control rejection (`-100`, `-106`, `-2017`, `-2023`)
+        // or local `auth_required` must sign out immediately without hammering
+        // `AutoAuth`.
+        let renewal = if auth_rejected(error) && !force_logout {
             let renewal = self.renew_session_once(account, fence, Some(source)).await;
             // The lock was held, but disconnect, logout and login do not take
             // it: after the renewal's round trip, sign out only if this is
@@ -421,6 +428,15 @@ impl Core {
         } else {
             None
         };
+        let rejected_code = wechat_protocol::ServiceRejected::find(error)
+            .map(|rejected| rejected.code)
+            .or_else(|| {
+                error
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<wechat_protocol::OpenImServiceError>())
+                    .map(|failure| failure.service_code)
+            })
+            .or_else(|| auth_rejected(error).then_some(-13));
         self.logout_local(account)?;
         let event = AccountConnectionEvent {
             authentication: Some("logged_out".into()),
@@ -428,12 +444,80 @@ impl Core {
                 outcome: renewal.outcome,
                 service_code: renewal.service_code,
             }),
-            service_code: Some(auth_rejected(error).then_some(-13)),
+            service_code: Some(rejected_code),
             source: Some(source.to_owned()),
             state: ConnectionState::AuthRequired,
         };
         self.store.append_event(account, &event)?;
         Ok(true)
+    }
+
+    /// Synchronous single-renewal guard for blocking helper paths (`metadata`,
+    /// `contact_labels`, `media_download`, `clawbot_contacts`, `openim_projection`).
+    /// Deduplicates against already-renewed credentials, enforces minimum
+    /// `AutoAuth` spacing on native upstreams, and signs out locally on rejection.
+    pub(crate) fn renew_session_guarded(
+        &self,
+        account: &str,
+        rejected_state: &AccountState,
+        source: &str,
+    ) -> Result<AccountState> {
+        let rejected_auth = authorization(rejected_state)?;
+        if let Ok(current) = self.account_state(account) {
+            if authorization(&current).ok() != Some(rejected_auth) {
+                return Ok(current);
+            }
+        }
+        let unproven = self.renewed_sessions.lock().is_ok_and(|renewed| {
+            renewed.get(account).is_some_and(|session| {
+                session.authorization == rejected_auth && session.unproven.contains(source)
+            })
+        });
+        if unproven {
+            let _ = self.logout_local(account);
+            bail!(codes::AUTH_REQUIRED);
+        }
+        if self.upstream.kind() == crate::upstream::UpstreamKind::Native
+            && !self
+                .outbound_governor
+                .try_claim_auto_auth(account, Instant::now())
+        {
+            bail!(codes::ACCOUNT_BUSY);
+        }
+        let upstream = self.account_upstream(account)?;
+        let renewed = match upstream.renew_session(rejected_state, &self.computer_name()) {
+            Ok(state) => state,
+            Err(error) => {
+                if wechat_protocol::ServiceRejected::find(&error).is_some()
+                    || force_logout_rejected(&error)
+                {
+                    let _ = self.logout_local(account);
+                    return Err(error.context(codes::AUTH_REQUIRED));
+                }
+                return Err(error);
+            }
+        };
+        let renewed_auth = authorization(&renewed)?;
+        anyhow::ensure!(renewed_auth != rejected_auth, "renewal changed nothing");
+        self.save_state(account, &renewed)?;
+        if let Ok(mut map) = self.renewed_sessions.lock() {
+            let mut unproven = map
+                .remove(account)
+                .filter(|session| session.authorization == rejected_auth && !session.accepted)
+                .map(|session| session.unproven)
+                .unwrap_or_default();
+            unproven.insert(source.to_owned());
+            map.insert(
+                account.to_owned(),
+                RenewedSession {
+                    authorization: renewed_auth,
+                    unproven,
+                    accepted: false,
+                },
+            );
+        }
+        let _ = self.note_session_issued(account);
+        Ok(renewed)
     }
 }
 

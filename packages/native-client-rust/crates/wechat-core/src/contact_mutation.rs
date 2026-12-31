@@ -281,7 +281,16 @@ impl Core {
                         guard: Some(guard),
                         runtime: tokio::runtime::Handle::current(),
                     };
-                    worker.execute_contact(&a, &i, &mut permit)
+                    worker.pace_native_outbound_blocking(
+                        &a,
+                        crate::pacing::OutboundClass::SocialWrite,
+                    )?;
+                    let outcome = worker.execute_contact(&a, &i, &mut permit);
+                    if let Err(ref error) = outcome {
+                        worker.note_native_rate_limit(&a, error);
+                    }
+                    worker.note_native_outbound_class(&a, crate::pacing::OutboundClass::SocialWrite);
+                    outcome
                 })
                 .await;
                 if let Err(error) = result {

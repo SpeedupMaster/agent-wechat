@@ -75,8 +75,15 @@ impl Core {
             let _running = core.loop_running(crate::LoopKind::Worker);
             let mut schedule = WorkerSchedule::new(&core, &account);
             loop {
+                let wait = if core.upstream.kind() == crate::upstream::UpstreamKind::Native
+                    && schedule.delay >= 5
+                {
+                    crate::pacing::jitter_duration_pct(Duration::from_secs(schedule.delay), 20)
+                } else {
+                    Duration::from_secs(schedule.delay)
+                };
                 tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(schedule.delay)) => {}
+                    _ = tokio::time::sleep(wait) => {}
                     _ = waker.notified() => {}
                 }
                 if !core
@@ -122,6 +129,21 @@ impl Core {
             schedule.next_poll_heartbeat = None;
             schedule.delay = 2;
             return true;
+        }
+        // Periodically verify the official WeChat desktop app has not opened
+        // an in-place official profile while the daemon is running.
+        if let Err(error) = self.ensure_official_profile_not_open(account) {
+            if codes::OFFICIAL_PROFILE_IN_USE.is_in(&error) {
+                self.log_failure(
+                    account,
+                    "official WeChat opened the profile; disconnecting daemon",
+                    &error,
+                );
+                let _ = self.disconnect(account);
+                schedule.next_poll_heartbeat = None;
+                schedule.delay = 5;
+                return true;
+            }
         }
         let _ = self.recover_read_projections(account).await;
         self.run_session_renewal(account, &mut schedule.renewal)

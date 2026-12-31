@@ -916,10 +916,11 @@ impl NativeClient {
             )
             .await
         }
-        .inspect_err(|_| {
+        .inspect_err(|error| {
             // Never retried here: the request may have reached the server.
-            // The next request performs a new handshake instead.
-            short_link.invalidate();
+            // Preserve cached PSK tickets on transient transport timeouts/drops
+            // so the next request avoids redundant long-link handshakes.
+            short_link.invalidate_on_error(error);
         })?;
         let (plain, cookie) = packet.decode_verified_transport_reply(&reply)?;
         let cookie_updated = !cookie.is_empty() && cookie != state.cookie;

@@ -94,6 +94,8 @@ pub enum Service {
     /// WeChat ClawBot chats: message sync and contact records (`bypsync`,
     /// `bypgetcontact`).
     ClawBot,
+    /// Custom stickers, sticker packs, sticker uploads and sticker sends.
+    Sticker,
 }
 
 impl Service {
@@ -143,6 +145,7 @@ impl Service {
             Self::TextStatus => "TextStatus service",
             Self::Biz => "Official account service",
             Self::ClawBot => "ClawBot service",
+            Self::Sticker => "Sticker service",
         }
     }
 }
@@ -161,6 +164,26 @@ impl ServiceRejected {
     /// Code the session boundaries return when they no longer accept the
     /// account's credentials.
     pub const SESSION_REJECTED: i32 = -13;
+    /// Code returned when the account session was invalidated or kicked by another login.
+    pub const FORCE_LOGOUT_SESSION_TIMEOUT: i32 = -100;
+    /// Code returned when the business transport certificate has expired.
+    pub const CERT_EXPIRED: i32 = -102;
+    /// Code returned when WeChat requires security verification or restricted the account.
+    pub const SECURITY_RESTRICTED: i32 = -106;
+    /// Code returned when WeChat rejected a saved-device trust or forced the client offline.
+    pub const FORCED_OFFLINE: i32 = -2017;
+    /// Code returned when WeChat forced the client to log out due to risk or kickout.
+    pub const FORCED_LOGOUT: i32 = -2023;
+    /// Code returned when WeChat requests an IDC host redirection.
+    pub const IDC_REDIRECT: i32 = -301;
+    /// Code returned when WeChat rate-limits an operation ("operating too frequently").
+    pub const RATE_LIMITED: i32 = -34;
+    /// Code returned when WeChat rate-limits outbound sends.
+    pub const SEND_RATE_LIMITED: i32 = -24;
+    /// Code returned when WeChat requires anti-abuse verification / captcha.
+    pub const VERIFICATION_REQUIRED: i32 = -44;
+    /// Code returned when WeChat rejects an action as spam or abusive.
+    pub const SPAM_REJECTED: i32 = -205;
 
     /// Build the error for one boundary and code.
     pub fn new(service: Service, code: i32) -> Self {
@@ -194,33 +217,99 @@ impl ServiceRejected {
     /// account needs a new login or renewal; repeating the request cannot help.
     /// The same code from another boundary, such as the CDN, is not included.
     pub fn is_session_rejected(&self) -> bool {
-        self.code == Self::SESSION_REJECTED
+        self.code == Self::SESSION_REJECTED && self.is_authenticated_boundary()
+    }
+
+    /// True when the response came from an authenticated account CGI boundary
+    /// rather than a CDN or unauthenticated prelogin poll.
+    fn is_authenticated_boundary(&self) -> bool {
+        matches!(
+            self.service,
+            Service::NativeEnvelope
+                | Service::Heartbeat
+                | Service::Sync
+                | Service::Contact
+                | Service::ContactSync
+                | Service::ContactBootstrap
+                | Service::Room
+                | Service::GroupMetadata
+                | Service::GroupQrCode
+                | Service::Avatar
+                | Service::TypingTicketSync
+                | Service::AppAttachment
+                | Service::FileUploadReservation
+                | Service::SavedDeviceLogin
+                | Service::AccountAuthentication
+                | Service::AutomaticAuthentication
+                | Service::OwnProfile
+                | Service::UploadAvatar
+                | Service::OwnQrCode
+                | Service::MessageReminders
+                | Service::Translation
+                | Service::VoiceTranscription
+                | Service::GroupPins
+                | Service::GroupAdministration
+                | Service::MiniProgram
+                | Service::TextStatus
+                | Service::Biz
+                | Service::ClawBot
+                | Service::Moments
+                | Service::Favorites
+                | Service::WebView
+                | Service::ChannelsAuthorization
+                | Service::ChannelsPage
+                | Service::Channels
+                | Service::Sticker
+        )
+    }
+
+    /// True when WeChat explicitly kicked the session offline or restricted the
+    /// account (`-100`, `-106`, `-2017`, `-2023`). Callers must stop background
+    /// traffic and sign out locally without retrying `AutoAuth`.
+    pub fn is_force_logout(&self) -> bool {
+        self.is_authenticated_boundary()
             && matches!(
-                self.service,
-                Service::NativeEnvelope
-                    | Service::Heartbeat
-                    | Service::Sync
-                    | Service::Contact
-                    | Service::ContactSync
-                    | Service::Room
-                    | Service::TypingTicketSync
-                    | Service::AppAttachment
-                    | Service::SavedDeviceLogin
-                    | Service::AccountAuthentication
-                    | Service::AutomaticAuthentication
-                    | Service::OwnProfile
-                    | Service::UploadAvatar
-                    | Service::OwnQrCode
-                    | Service::MessageReminders
-                    | Service::Translation
-                    | Service::VoiceTranscription
-                    | Service::GroupPins
-                    | Service::GroupAdministration
-                    | Service::MiniProgram
-                    | Service::TextStatus
-                    | Service::Biz
-                    | Service::ClawBot
+                self.code,
+                Self::FORCE_LOGOUT_SESSION_TIMEOUT
+                    | Self::SECURITY_RESTRICTED
+                    | Self::FORCED_OFFLINE
+                    | Self::FORCED_LOGOUT
             )
+    }
+
+    /// True when WeChat reported a risk-control restriction, verification
+    /// challenge, or anti-spam rejection (`-106`, `-2023`, `-44`, `-205`).
+    pub fn is_risk_control(&self) -> bool {
+        matches!(
+            self.code,
+            Self::SECURITY_RESTRICTED
+                | Self::FORCED_LOGOUT
+                | Self::VERIFICATION_REQUIRED
+                | Self::SPAM_REJECTED
+        )
+    }
+
+    /// True when WeChat reported a frequency limit or anti-abuse throttle
+    /// (`-34`, `-24`, `-44`, `-205`). Callers should pause outbound operations
+    /// with exponential cooldown rather than retrying immediately.
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(
+            self.code,
+            Self::RATE_LIMITED
+                | Self::SEND_RATE_LIMITED
+                | Self::VERIFICATION_REQUIRED
+                | Self::SPAM_REJECTED
+        )
+    }
+
+    /// True when WeChat rejected the business transport certificate (`-102`).
+    pub fn is_cert_expired(&self) -> bool {
+        self.code == Self::CERT_EXPIRED
+    }
+
+    /// True when WeChat requested an IDC host redirection (`-301`).
+    pub fn is_idc_redirect(&self) -> bool {
+        self.code == Self::IDC_REDIRECT
     }
 }
 
@@ -268,6 +357,52 @@ pub fn is_session_rejected(error: &anyhow::Error) -> bool {
     ServiceRejected::find(error).is_some_and(ServiceRejected::is_session_rejected)
         || find::<crate::OpenImServiceError>(error)
             .is_some_and(|failure| failure.service_code == ServiceRejected::SESSION_REJECTED)
+}
+
+/// True when the error shows WeChat forced the session offline or restricted
+/// the account (`-100`, `-106`, `-2017`, `-2023`). Callers must stop retrying
+/// and must not attempt `AutoAuth`.
+pub fn is_force_logout(error: &anyhow::Error) -> bool {
+    ServiceRejected::find(error).is_some_and(ServiceRejected::is_force_logout)
+        || find::<crate::OpenImServiceError>(error).is_some_and(|failure| {
+            matches!(
+                failure.service_code,
+                ServiceRejected::FORCE_LOGOUT_SESSION_TIMEOUT
+                    | ServiceRejected::SECURITY_RESTRICTED
+                    | ServiceRejected::FORCED_OFFLINE
+                    | ServiceRejected::FORCED_LOGOUT
+            )
+        })
+}
+
+/// True when the error carries a WeChat risk-control or verification code
+/// (`-106`, `-2023`, `-44`, `-205`).
+pub fn is_risk_control(error: &anyhow::Error) -> bool {
+    ServiceRejected::find(error).is_some_and(ServiceRejected::is_risk_control)
+        || find::<crate::OpenImServiceError>(error).is_some_and(|failure| {
+            matches!(
+                failure.service_code,
+                ServiceRejected::SECURITY_RESTRICTED
+                    | ServiceRejected::FORCED_LOGOUT
+                    | ServiceRejected::VERIFICATION_REQUIRED
+                    | ServiceRejected::SPAM_REJECTED
+            )
+        })
+}
+
+/// True when the error carries a WeChat rate-limit or anti-spam throttle code
+/// (`-34`, `-24`, `-44`, `-205`).
+pub fn is_rate_limited(error: &anyhow::Error) -> bool {
+    ServiceRejected::find(error).is_some_and(ServiceRejected::is_rate_limited)
+        || find::<crate::OpenImServiceError>(error).is_some_and(|failure| {
+            matches!(
+                failure.service_code,
+                ServiceRejected::RATE_LIMITED
+                    | ServiceRejected::SEND_RATE_LIMITED
+                    | ServiceRejected::VERIFICATION_REQUIRED
+                    | ServiceRejected::SPAM_REJECTED
+            )
+        })
 }
 
 /// Why the account owner ended a request or a notification wait. This says
@@ -371,5 +506,35 @@ mod tests {
         assert!(!is_session_rejected(&anyhow::anyhow!(
             "Heartbeat returned -13"
         )));
+    }
+
+    #[test]
+    fn force_logout_risk_control_and_rate_limit_codes_are_classified() {
+        for service in [
+            Service::Moments,
+            Service::Favorites,
+            Service::Sticker,
+            Service::WebView,
+            Service::Channels,
+        ] {
+            assert!(is_session_rejected(
+                &ServiceRejected::new(service, -13).into()
+            ));
+        }
+        for code in [-100, -106, -2017, -2023] {
+            let err: anyhow::Error = ServiceRejected::new(Service::Sync, code).into();
+            assert!(is_force_logout(&err), "code {code}");
+            assert!(!is_session_rejected(&err), "code {code}");
+        }
+        for code in [-106, -2023, -44, -205] {
+            let err: anyhow::Error = ServiceRejected::new(Service::Sync, code).into();
+            assert!(is_risk_control(&err), "code {code}");
+        }
+        for code in [-34, -24, -44, -205] {
+            let err: anyhow::Error = ServiceRejected::new(Service::Sync, code).into();
+            assert!(is_rate_limited(&err), "code {code}");
+        }
+        assert!(ServiceRejected::new(Service::NativeEnvelope, -102).is_cert_expired());
+        assert!(ServiceRejected::new(Service::NativeEnvelope, -301).is_idc_redirect());
     }
 }

@@ -225,6 +225,13 @@ impl NativeClient {
                             let can_continue = !parts.cancellation.load(Ordering::Acquire)
                                 && parts.exchange.check().is_ok();
                             if upload.try_step_down(sent_len, submitted, &error, can_continue) {
+                                let jitter = crate::crypto::random::<2>()
+                                    .map(|bytes| u64::from(u16::from_le_bytes(bytes)) % 351)
+                                    .unwrap_or(150);
+                                transport
+                                    .clock
+                                    .sleep(std::time::Duration::from_millis(250 + jitter))
+                                    .await;
                                 continue;
                             }
                             return Err(error);

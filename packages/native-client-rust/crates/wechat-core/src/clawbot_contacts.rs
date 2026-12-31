@@ -35,9 +35,7 @@ impl Core {
         match capture(&mut state) {
             Ok(reply) => Ok(reply),
             Err(error) if auth_rejected(&error) => {
-                state = self
-                    .account_upstream(account)?
-                    .renew_session(&state, &self.computer_name())?;
+                state = self.renew_session_guarded(account, &state, "clawbot_contacts")?;
                 capture(&mut state)
             }
             Err(error) => Err(error),

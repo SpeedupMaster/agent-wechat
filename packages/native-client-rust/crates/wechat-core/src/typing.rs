@@ -28,8 +28,8 @@ const MAX_THREAD_ID_BYTES: usize = 256;
 const MAX_CACHED_TICKETS: usize = 20_000;
 const MAX_TICKET_SYNC_PAGES: usize = 16;
 const MAX_TYPING_THROTTLE_ENTRIES: usize = 1024;
-const TICKET_MISS_REFRESH_COOLDOWN: Duration = Duration::from_secs(15);
-const TICKET_NOTICE_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+const TICKET_MISS_REFRESH_COOLDOWN: Duration = Duration::from_secs(300);
+const TICKET_NOTICE_REFRESH_COOLDOWN: Duration = Duration::from_secs(15);
 const TYPING_REPEAT_THROTTLE: Duration = Duration::from_secs(4);
 
 /// Indicator kind sent to a 1:1 personal contact.

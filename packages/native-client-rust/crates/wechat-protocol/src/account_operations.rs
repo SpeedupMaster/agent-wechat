@@ -30,7 +30,7 @@ impl NativeClient {
         let cursor_dec = cursor.to_vec();
         self.account_single_rpc(
             move |state| {
-                ensure!([6, 7].contains(&scene), "Unsupported sync scene");
+                ensure!([3, 4, 6, 7].contains(&scene), "Unsupported sync scene");
                 let wire_cursor = if cursor_req.is_empty() {
                     &[0][..]
                 } else {

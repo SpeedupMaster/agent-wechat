@@ -180,9 +180,7 @@ impl Core {
         let raw = match request(&mut state) {
             Ok(raw) => raw,
             Err(error) if auth_rejected(&error) => {
-                state = self
-                    .account_upstream(account)?
-                    .renew_session(&state, &self.computer_name())?;
+                state = self.renew_session_guarded(account, &state, "contact_labels")?;
                 request(&mut state)?
             }
             Err(error) => return Err(error),

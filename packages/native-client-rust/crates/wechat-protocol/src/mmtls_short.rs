@@ -343,6 +343,15 @@ impl ShortLinkCache {
         }
     }
 
+    /// Forget the cached ticket unless `error` is a transient transport failure
+    /// (timeout, disconnect, interruption) where the cached PSK tickets remain valid.
+    pub(crate) fn invalidate_on_error(&self, error: &anyhow::Error) {
+        if is_transient_short_link_error(error) {
+            return;
+        }
+        self.invalidate();
+    }
+
     /// Forget the cached ticket only when it belongs to `host`.
     pub(crate) fn invalidate_host(&self, host: &str) {
         if let Ok(mut entry) = self.entry.lock() {
@@ -351,6 +360,26 @@ impl ShortLinkCache {
             }
         }
     }
+
+    /// Forget the cached ticket for `host` unless `error` is a transient
+    /// transport failure where the cached PSK tickets remain valid.
+    pub(crate) fn invalidate_host_on_error(&self, host: &str, error: &anyhow::Error) {
+        if is_transient_short_link_error(error) {
+            return;
+        }
+        self.invalidate_host(host);
+    }
+}
+
+fn is_transient_short_link_error(error: &anyhow::Error) -> bool {
+    matches!(
+        crate::transport::find_transport_error(error),
+        Some(
+            crate::transport::TransportError::Timeout
+                | crate::transport::TransportError::Disconnected
+                | crate::transport::TransportError::Interrupted
+        )
+    )
 }
 
 #[cfg(test)]

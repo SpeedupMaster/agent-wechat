@@ -247,6 +247,12 @@ impl Core {
                 &mut clawbot_cdn,
                 state,
             )?;
+            let pace_class = if index == 0 {
+                crate::pacing::OutboundClass::Message
+            } else {
+                crate::pacing::OutboundClass::BatchStep
+            };
+            self.pace_native_outbound_blocking(account, pace_class)?;
             self.phase_media(account, id, "submitting")?;
             plan.voice[index].status = "submitting".into();
             self.save_send_plan(account, id, plan)?;
@@ -622,6 +628,7 @@ impl Core {
         mut state: wechat_protocol::AccountState,
         verified: Vec<String>,
     ) -> Result<()> {
+        self.pace_native_outbound_blocking(account, crate::pacing::OutboundClass::Message)?;
         let mut row = self.store.media_job(account, id)?;
         row.data["result"]["uploadReadbackVerified"] = true.into();
         row.data["result"]["verifiedSha256"] = verified.into();

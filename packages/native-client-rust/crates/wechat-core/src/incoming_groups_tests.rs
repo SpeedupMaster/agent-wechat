@@ -1249,7 +1249,9 @@ impl crate::upstream::Upstream for EndsSession {
     fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
         self.renewals.fetch_add(1, Ordering::SeqCst);
         self.ended.store(false, Ordering::SeqCst);
-        Ok(state.clone())
+        let mut next = state.clone();
+        next.session_key.fill(100);
+        Ok(next)
     }
 }
 

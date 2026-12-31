@@ -120,8 +120,10 @@ pub fn custom_sticker_metadata_request(ids: &[String]) -> Result<Vec<u8>> {
 /// Decode the shared list/metadata response without requiring generated fields
 /// that the service omits. Callers enforce advancing cursors and page limits.
 pub fn decode_custom_stickers(raw: &[u8]) -> Result<CustomStickerPage> {
+    use anyhow::Context as _;
     let fields = p::decode(raw)?;
-    ensure!(p::base_code(&fields)? == 0, "custom_stickers_rejected");
+    crate::errors::ServiceRejected::check(crate::errors::Service::Sticker, p::base_code(&fields)?)
+        .context("custom_stickers_rejected")?;
     let mut ids = Vec::new();
     let mut metadata = Vec::new();
     for field in &fields {

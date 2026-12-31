@@ -402,6 +402,32 @@ impl Core {
         {
             return Ok(ScheduleCheck::Wait { at: recheck });
         }
+        if renewal.service_code.is_some_and(|code| {
+            matches!(
+                code,
+                wechat_protocol::ServiceRejected::SECURITY_RESTRICTED
+                    | wechat_protocol::ServiceRejected::FORCED_OFFLINE
+                    | wechat_protocol::ServiceRejected::FORCED_LOGOUT
+            )
+        }) {
+            let _ = self.logout_local(account);
+            let _ = self.store.append_event(
+                account,
+                &AccountConnectionEvent {
+                    authentication: Some("logged_out".into()),
+                    renewal: Some(RenewalReport {
+                        outcome: renewal.outcome,
+                        service_code: renewal.service_code,
+                    }),
+                    service_code: Some(renewal.service_code),
+                    source: Some("scheduled_renewal".into()),
+                    state: ConnectionState::AuthRequired,
+                },
+            );
+            return Ok(ScheduleCheck::Wait {
+                at: now.saturating_add(interval),
+            });
+        }
         // WeChat refusing a scheduled renewal doesn't show that the session
         // lapsed; a rejected request does, and then it is renewed or signed
         // out as usual. Keep it signed in and back off. A renewal that never
