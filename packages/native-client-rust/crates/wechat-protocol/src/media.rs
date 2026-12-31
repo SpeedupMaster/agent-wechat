@@ -3864,7 +3864,11 @@ mod tests {
         let mut cursor = crate::mmtls::Cursor::new(&packed);
         let mut keys = Vec::new();
         for _ in 0..fields.len() {
-            keys.push(std::str::from_utf8(cursor.sized(4).unwrap()).unwrap().to_owned());
+            keys.push(
+                std::str::from_utf8(cursor.sized(4).unwrap())
+                    .unwrap()
+                    .to_owned(),
+            );
             let _ = cursor.sized(4).unwrap();
         }
         cursor.end().unwrap();

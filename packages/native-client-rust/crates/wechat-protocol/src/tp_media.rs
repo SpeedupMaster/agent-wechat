@@ -793,10 +793,7 @@ mod tests {
                     .headers
                     .iter()
                     .any(|(k, v)| k == "User-Agent" && v == TP_USER_AGENT));
-                assert!(req
-                    .headers
-                    .iter()
-                    .any(|(k, v)| k == "Accept" && v == "*/*"));
+                assert!(req.headers.iter().any(|(k, v)| k == "Accept" && v == "*/*"));
                 self.ranges_seen.lock().unwrap().push(range.clone());
                 let (start, end) = range
                     .strip_prefix("bytes=")

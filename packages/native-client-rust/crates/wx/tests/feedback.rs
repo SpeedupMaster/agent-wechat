@@ -184,9 +184,8 @@ fn feedback_prints_repository_and_prefilled_issue_url_without_daemon() {
             .unwrap();
         assert_eq!(headless_open.status.code(), Some(9));
         let out_text = String::from_utf8(headless_open.stdout).unwrap();
-        assert!(
-            out_text.contains("Issue URL: https://github.com/SpeedupMaster/agent-wechat/issues/new?")
-        );
+        assert!(out_text
+            .contains("Issue URL: https://github.com/SpeedupMaster/agent-wechat/issues/new?"));
         let err_text = String::from_utf8(headless_open.stderr).unwrap();
         assert!(err_text.contains("could not open browser"));
         assert!(!err_text.contains("Run `wx feedback`"));

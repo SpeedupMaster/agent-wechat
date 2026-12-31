@@ -204,20 +204,18 @@ fn copy_video(
     cancelled: &mut impl FnMut() -> Result<()>,
 ) -> Result<()> {
     let mut command = ffmpeg(source, true);
-    command
-        .args(STREAM_OPTIONS)
-        .args([
-            "-fflags",
-            "+bitexact",
-            "-flags:v",
-            "+bitexact",
-            "-flags:a",
-            "+bitexact",
-            "-c:v",
-            "copy",
-            "-bsf:v",
-            "filter_units=remove_types=6",
-        ]);
+    command.args(STREAM_OPTIONS).args([
+        "-fflags",
+        "+bitexact",
+        "-flags:v",
+        "+bitexact",
+        "-flags:a",
+        "+bitexact",
+        "-c:v",
+        "copy",
+        "-bsf:v",
+        "filter_units=remove_types=6",
+    ]);
     if original.copy_audio {
         command.args(["-c:a", "copy"]);
     } else {

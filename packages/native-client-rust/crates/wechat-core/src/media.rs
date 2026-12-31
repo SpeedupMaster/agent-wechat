@@ -28,6 +28,8 @@ pub(crate) mod plain;
 mod readback;
 use plain::{OwnedPayload, Payload, PlainFile};
 use readback::read_back_uploaded_file;
+#[cfg(test)]
+use readback::Readback;
 #[path = "media_chat_history.rs"]
 mod chat_history_items;
 #[path = "media_content.rs"]

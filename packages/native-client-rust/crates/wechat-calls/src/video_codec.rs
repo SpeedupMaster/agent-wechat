@@ -482,12 +482,8 @@ fn output_encoder_args(config: TranscodeConfig) -> Vec<String> {
     let bitrate = format!("{}k", config.bitrate_kbps);
     let maxrate = format!("{}k", config.bitrate_kbps.saturating_mul(3) / 2);
     let bufsize = format!("{}k", config.bitrate_kbps);
-    let mut args = vec![
-        "-fflags".to_owned(),
-        "+bitexact".to_owned(),
-        "-flags:v".to_owned(),
-        "+bitexact".to_owned(),
-    ];
+    let base = ["-fflags", "+bitexact", "-flags:v", "+bitexact"];
+    let mut args: Vec<String> = base.into_iter().map(str::to_owned).collect();
     match config.to {
         VideoCodec::H265 => {
             let x265_params = format!(
@@ -495,10 +491,27 @@ fn output_encoder_args(config: TranscodeConfig) -> Vec<String> {
             );
             args.extend(
                 [
-                    "-c:v", "libx265", "-preset", "ultrafast", "-tune", "zerolatency",
-                    "-pix_fmt", "yuv420p", "-b:v", &bitrate, "-maxrate", &maxrate,
-                    "-bufsize", &bufsize, "-x265-params", &x265_params, "-flush_packets", "1",
-                    "-f", "avi", "pipe:1",
+                    "-c:v",
+                    "libx265",
+                    "-preset",
+                    "ultrafast",
+                    "-tune",
+                    "zerolatency",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-b:v",
+                    &bitrate,
+                    "-maxrate",
+                    &maxrate,
+                    "-bufsize",
+                    &bufsize,
+                    "-x265-params",
+                    &x265_params,
+                    "-flush_packets",
+                    "1",
+                    "-f",
+                    "avi",
+                    "pipe:1",
                 ]
                 .into_iter()
                 .map(str::to_owned),
@@ -547,11 +560,25 @@ fn output_encoder_args(config: TranscodeConfig) -> Vec<String> {
         VideoCodec::Jpeg => {
             args.extend(
                 [
-                    "-strict", "unofficial", "-c:v", "mjpeg",
+                    "-strict",
+                    "unofficial",
+                    "-c:v",
+                    "mjpeg",
                     // With a fixed quality the encoder otherwise uses frame threads, which hold
                     // a frame back.
-                    "-threads", "1", "-pix_fmt", "yuv420p", "-color_range", "pc", "-q:v", "6",
-                    "-flush_packets", "1", "-f", "mjpeg", "pipe:1",
+                    "-threads",
+                    "1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-color_range",
+                    "pc",
+                    "-q:v",
+                    "6",
+                    "-flush_packets",
+                    "1",
+                    "-f",
+                    "mjpeg",
+                    "pipe:1",
                 ]
                 .into_iter()
                 .map(str::to_owned),

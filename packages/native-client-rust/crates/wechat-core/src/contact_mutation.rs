@@ -297,7 +297,8 @@ impl Core {
                             .outbound_governor
                             .record_class_success(&a, crate::pacing::OutboundClass::SocialWrite);
                     }
-                    worker.note_native_outbound_class(&a, crate::pacing::OutboundClass::SocialWrite);
+                    worker
+                        .note_native_outbound_class(&a, crate::pacing::OutboundClass::SocialWrite);
                     outcome
                 })
                 .await;

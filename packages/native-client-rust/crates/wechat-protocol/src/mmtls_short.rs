@@ -271,6 +271,7 @@ impl ShortLinkCache {
     }
 
     /// Remember the ticket a long-link handshake to `host` just issued.
+    #[cfg(test)]
     pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
         self.put_entry(
             host,
@@ -424,9 +425,8 @@ mod tests {
         );
         let tags: Vec<u8> = (0..6)
             .map(|_| {
-                let (session, region) = cache
-                    .get_with_region("long.weixin.qq.com", &clock)
-                    .unwrap();
+                let (session, region) =
+                    cache.get_with_region("long.weixin.qq.com", &clock).unwrap();
                 assert_eq!(region, 2);
                 session.ticket.opaque[0]
             })
@@ -449,8 +449,12 @@ mod tests {
 
         // `invalidate_host` ignores non-matching hosts and clears matching hosts.
         cache.invalidate_host("other.weixin.qq.com");
-        assert!(cache.get_at_ms("long.weixin.qq.com", later.monotonic_ms()).is_some());
+        assert!(cache
+            .get_at_ms("long.weixin.qq.com", later.monotonic_ms())
+            .is_some());
         cache.invalidate_host("long.weixin.qq.com");
-        assert!(cache.get_at_ms("long.weixin.qq.com", later.monotonic_ms()).is_none());
+        assert!(cache
+            .get_at_ms("long.weixin.qq.com", later.monotonic_ms())
+            .is_none());
     }
 }

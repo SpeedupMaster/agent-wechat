@@ -380,6 +380,16 @@ impl OutboundGovernor {
     }
 }
 
+impl crate::Core {
+    pub(crate) async fn sleep_login_poll_secs(&self, secs: u64) {
+        let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
+        let delay = self
+            .outbound_governor
+            .native_jitter(native, Duration::from_secs(secs));
+        tokio::time::sleep(delay).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,13 +407,7 @@ mod tests {
         assert!(fast < Duration::from_millis(50));
 
         // Near-zero u1 with cos(0) = +1 yields large positive Z -> clamped at cap_ms.
-        let capped = lognormal_ms_from_bits(
-            0,
-            0,
-            MESSAGE_MEDIAN_MS,
-            MESSAGE_SIGMA,
-            MESSAGE_CAP_MS,
-        );
+        let capped = lognormal_ms_from_bits(0, 0, MESSAGE_MEDIAN_MS, MESSAGE_SIGMA, MESSAGE_CAP_MS);
         assert_eq!(capped, Duration::from_millis(MESSAGE_CAP_MS));
 
         for _ in 0..64 {

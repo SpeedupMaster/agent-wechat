@@ -555,7 +555,10 @@ mod tests {
         assert_eq!(from_localhost, Core::derived_computer_name(b"install-1"));
         let from_literal_linux =
             resolve_default_computer_name(Some("Linux"), Some("linux"), None, Some("install-2"));
-        assert_eq!(from_literal_linux, Core::derived_computer_name(b"install-2"));
+        assert_eq!(
+            from_literal_linux,
+            Core::derived_computer_name(b"install-2")
+        );
         assert_ne!(from_literal_linux.to_ascii_lowercase(), "linux");
         assert_eq!(
             resolve_default_computer_name(

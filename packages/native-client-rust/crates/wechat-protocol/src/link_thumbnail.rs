@@ -130,10 +130,7 @@ mod tests {
                     .headers
                     .iter()
                     .any(|(k, v)| k == "User-Agent" && v == "MicroMessenger Client"));
-                assert!(req
-                    .headers
-                    .iter()
-                    .any(|(k, v)| k == "Accept" && v == "*/*"));
+                assert!(req.headers.iter().any(|(k, v)| k == "Accept" && v == "*/*"));
                 let resp = self.0.clone();
                 Box::pin(async move { Ok(resp) })
             }

@@ -253,7 +253,10 @@ impl Core {
     }
 
     fn record_session_issued(&self, account: &str) -> Result<Schedule> {
-        let jitter_bps = self.session_renewal.jitter_enabled().then(random_jitter_bps);
+        let jitter_bps = self
+            .session_renewal
+            .jitter_enabled()
+            .then(random_jitter_bps);
         let schedule = Schedule::issued_with_jitter(self.now_unix(), jitter_bps);
         self.save_renewal_schedule(account, &schedule)?;
         Ok(schedule)

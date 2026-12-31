@@ -1331,24 +1331,58 @@ fn append_encoder_output_args(
             let x265_params = format!(
                 "repeat-headers=1:open-gop=0:bframes=0:frame-threads=1:keyint={gop}:min-keyint=1:scenecut=0:rc-lookahead=0:log-level=error:no-info=1"
             );
+            cmd.args(["-fflags", "+bitexact", "-flags:v", "+bitexact"]);
             cmd.args([
-                "-fflags", "+bitexact", "-flags:v", "+bitexact",
-                "-c:v", "libx265", "-preset", "ultrafast", "-tune", "zerolatency",
-                "-pix_fmt", "yuv420p", "-b:v", &bitrate, "-maxrate", &maxrate,
-                "-bufsize", &bufsize, "-x265-params", &x265_params,
-                "-flush_packets", "1", "-f", "avi", "pipe:1",
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+                "-pix_fmt",
+                "yuv420p",
+                "-b:v",
+                &bitrate,
+                "-maxrate",
+                &maxrate,
+                "-bufsize",
+                &bufsize,
+                "-x265-params",
+                &x265_params,
             ]);
+            cmd.args(["-flush_packets", "1", "-f", "avi", "pipe:1"]);
         }
         (CallVideoCodec::H264, false) => {
+            cmd.args(["-fflags", "+bitexact", "-flags:v", "+bitexact"]);
             cmd.args([
-                "-fflags", "+bitexact", "-flags:v", "+bitexact",
-                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                "-pix_fmt", "yuv420p", "-g", &gop.to_string(), "-keyint_min", "1",
-                "-sc_threshold", "0", "-bf", "0", "-b:v", &bitrate, "-maxrate", &maxrate,
-                "-bufsize", &bufsize, "-x264-params", "repeat-headers=1:threads=1",
-                "-bsf:v", "filter_units=remove_types=6", "-flush_packets", "1",
-                "-f", "avi", "pipe:1",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                &gop.to_string(),
+                "-keyint_min",
+                "1",
+                "-sc_threshold",
+                "0",
+                "-bf",
+                "0",
+                "-b:v",
+                &bitrate,
+                "-maxrate",
+                &maxrate,
+                "-bufsize",
+                &bufsize,
+                "-x264-params",
+                "repeat-headers=1:threads=1",
+                "-bsf:v",
+                "filter_units=remove_types=6",
             ]);
+            cmd.args(["-flush_packets", "1", "-f", "avi", "pipe:1"]);
         }
         (CallVideoCodec::Jpeg, false) => {
             cmd.args([

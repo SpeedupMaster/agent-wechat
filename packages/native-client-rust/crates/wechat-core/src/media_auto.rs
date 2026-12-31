@@ -316,7 +316,10 @@ mod tests {
         let limit = 1024;
         // Thumbnails stay automatic regardless of limit.
         for kind in [MediaKind::Image, MediaKind::Video, MediaKind::Sticker] {
-            assert!(allowed(&asset(kind, MediaVariant::Thumbnail, None, None), 0));
+            assert!(allowed(
+                &asset(kind, MediaVariant::Thumbnail, None, None),
+                0
+            ));
             assert!(allowed(
                 &asset(kind, MediaVariant::Thumbnail, Some(512), None),
                 limit
@@ -370,7 +373,12 @@ mod tests {
         }
         // Favorites retain their independent 5 MiB original image policy.
         assert!(allowed(
-            &asset(MediaKind::Image, MediaVariant::Original, Some(1024), Some(7)),
+            &asset(
+                MediaKind::Image,
+                MediaVariant::Original,
+                Some(1024),
+                Some(7)
+            ),
             0
         ));
         assert!(!allowed(

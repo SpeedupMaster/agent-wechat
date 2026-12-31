@@ -715,7 +715,10 @@ async fn article_fetches_send_document_headers_and_carry_same_site_redirect_cook
                         "Set-Cookie".into(),
                         "foreign=ignored; Domain=other.invalid; Path=/".into(),
                     ),
-                    ("Set-Cookie".into(), "other_path=ignored; Path=/other".into()),
+                    (
+                        "Set-Cookie".into(),
+                        "other_path=ignored; Path=/other".into(),
+                    ),
                 ],
                 body: Vec::new(),
             },
@@ -751,7 +754,10 @@ async fn article_fetches_send_document_headers_and_carry_same_site_redirect_cook
     };
     for hop in 0..3 {
         assert!(header_of(hop, "accept")[0].contains("text/html"));
-        assert_eq!(header_of(hop, "accept-language"), ["zh-CN,zh;q=0.9,en;q=0.8"]);
+        assert_eq!(
+            header_of(hop, "accept-language"),
+            ["zh-CN,zh;q=0.9,en;q=0.8"]
+        );
         assert_eq!(header_of(hop, "upgrade-insecure-requests"), ["1"]);
         assert_eq!(header_of(hop, "sec-fetch-site"), ["none"]);
         assert_eq!(header_of(hop, "sec-fetch-mode"), ["navigate"]);
@@ -763,10 +769,7 @@ async fn article_fetches_send_document_headers_and_carry_same_site_redirect_cook
         header_of(1, "cookie"),
         ["wap_sid2=cookie-secret-1; pass_ticket=cookie-secret-2"]
     );
-    assert_eq!(
-        header_of(2, "cookie"),
-        ["wap_sid2=cookie-secret-updated"]
-    );
+    assert_eq!(header_of(2, "cookie"), ["wap_sid2=cookie-secret-updated"]);
     let returned = serde_json::to_string(&article).unwrap();
     assert!(!returned.contains("cookie-secret"));
 }

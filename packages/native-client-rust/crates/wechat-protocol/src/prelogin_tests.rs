@@ -792,7 +792,8 @@ impl crate::transport::StreamTransport for CountingStreams {
         _host: &'a str,
         _port: u16,
         _timeout: std::time::Duration,
-    ) -> crate::transport::TransportFuture<'a, Result<Box<dyn crate::transport::AsyncByteStream>>> {
+    ) -> crate::transport::TransportFuture<'a, Result<Box<dyn crate::transport::AsyncByteStream>>>
+    {
         self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Box::pin(async { Err(crate::transport::TransportError::Disconnected.into()) })
     }
@@ -819,11 +820,15 @@ impl crate::transport::HttpTransport for PreloginHttp {
         request: crate::transport::HttpRequest,
     ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
         let status = self.statuses.lock().unwrap().pop_front().unwrap_or(200);
-        let matched = [b"ticket-opaque-01", b"ticket-opaque-02", b"ticket-opaque-03"]
-            .into_iter()
-            .find(|tag| request.body.windows(tag.len()).any(|w| w == *tag))
-            .expect("expected cached ticket bytes in shortlink ClientHello")
-            .to_vec();
+        let matched = [
+            b"ticket-opaque-01",
+            b"ticket-opaque-02",
+            b"ticket-opaque-03",
+        ]
+        .into_iter()
+        .find(|tag| request.body.windows(tag.len()).any(|w| w == *tag))
+        .expect("expected cached ticket bytes in shortlink ClientHello")
+        .to_vec();
         self.seen_tickets.lock().unwrap().push(matched);
         let dummy = mmtls::ShortSession {
             access_psk: self.access_psk.clone(),
@@ -965,8 +970,7 @@ async fn prelogin_reuses_and_rotates_cached_tickets_until_rejected_expired_or_re
         statuses: Mutex::default(),
         seen_tickets: Mutex::default(),
     });
-    let other_http_transport =
-        ProtocolTransport::new(streams.clone(), other_http, clock.clone());
+    let other_http_transport = ProtocolTransport::new(streams.clone(), other_http, clock.clone());
     assert!(send_step(&options, &other_http_transport, &poll, || Ok(()))
         .await
         .is_err());

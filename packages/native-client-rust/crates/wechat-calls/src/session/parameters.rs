@@ -214,13 +214,19 @@ mod tests {
             );
 
             let dev = fields(&params.device).unwrap();
-            assert_eq!(p::optional_data(&dev, 1).unwrap(), Some(b"Linux".as_slice()));
+            assert_eq!(
+                p::optional_data(&dev, 1).unwrap(),
+                Some(b"Linux".as_slice())
+            );
             assert_eq!(p::optional_data(&dev, 2).unwrap(), Some(b"PC".as_slice()));
             assert_eq!(
                 p::optional_data(&dev, 3).unwrap(),
                 Some(LINUX_KERNEL_RELEASE)
             );
-            assert_eq!(p::optional_data(&dev, 5).unwrap(), Some(b"Linux".as_slice()));
+            assert_eq!(
+                p::optional_data(&dev, 5).unwrap(),
+                Some(b"Linux".as_slice())
+            );
             assert_eq!(
                 p::optional_data(&dev, 9).unwrap(),
                 Some(b"x86_64".as_slice())

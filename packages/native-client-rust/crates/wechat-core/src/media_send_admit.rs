@@ -45,8 +45,8 @@ impl Core {
         } = checked;
         let job_key = format!("send:{key}");
         let id = format!("job_{}", uuid::Uuid::new_v4());
-        let created_at = u32::try_from(self.now_unix())
-            .map_err(|_| anyhow::anyhow!("clock out of range"))?;
+        let created_at =
+            u32::try_from(self.now_unix()).map_err(|_| anyhow::anyhow!("clock out of range"))?;
         let client_id = if request.kind == MediaKind::Voice {
             // CGI 127 (uploadvoice) restricts ClientMsgId to 16..=128 ASCII alphanumeric/_/- chars.
             let seq = u64::from_le_bytes(wechat_protocol::crypto::random::<8>()?).max(1);

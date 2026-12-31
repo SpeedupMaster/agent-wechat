@@ -113,6 +113,7 @@ impl ServerConfig {
         token_explicit: bool,
         listen: SocketAddr,
     ) -> Self {
+        let computer_name = wechat_core::Core::default_computer_name_for_data_dir(&data_dir);
         Self {
             schema_version: 1,
             config_present,
@@ -127,7 +128,7 @@ impl ServerConfig {
             tls_cert_file: None,
             tls_key_file: None,
             session_renewal_seconds: None,
-            computer_name: wechat_core::Core::default_computer_name_for_data_dir(&data_dir),
+            computer_name,
             computer_name_explicit: false,
             allow_unsafe_protocol: false,
         }

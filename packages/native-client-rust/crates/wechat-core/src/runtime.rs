@@ -1366,8 +1366,8 @@ impl Core {
                         json!({"qrGeneration":generation,"expiresAt":attempt.expires_at(),"qrAvailable":!attempt.qr_png().is_empty(),"lanChallenge":attempt.lan_login_state(),"connection":"retrying","reason":"temporary_transport_failure","pollFailures":poll_failures}))?;
                     // Both the issued challenge expiry and the overall operation
                     // deadline still bound retries. Cancellation keeps its fence.
-                    let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
-                    tokio::time::sleep(self.outbound_governor.native_jitter(native, Duration::from_secs(u64::from(poll_failures.min(5))))).await;
+                    let wait_secs = u64::from(poll_failures.min(5));
+                    self.sleep_login_poll_secs(wait_secs).await;
                     continue;
                 }
                 Err(error) => {
@@ -1430,8 +1430,7 @@ impl Core {
                 }
                 _ => {}
             }
-            let native = self.upstream.kind() == crate::upstream::UpstreamKind::Native;
-            tokio::time::sleep(self.outbound_governor.native_jitter(native, Duration::from_secs(2))).await;
+            self.sleep_login_poll_secs(2).await;
         }
     }
     pub async fn sync(self: &Arc<Self>, account: &str) -> Result<Value> {
