@@ -2,6 +2,8 @@
 **
 !LICENSE
 !packages/
+!packages/cli/
+!packages/cli/THIRD_PARTY_NOTICES.txt
 !packages/native-client-rust/
 !packages/native-client-rust/Cargo.toml
 !packages/native-client-rust/Cargo.lock
