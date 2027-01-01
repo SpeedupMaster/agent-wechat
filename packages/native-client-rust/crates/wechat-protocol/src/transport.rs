@@ -742,6 +742,68 @@ fn valid_header_value(value: &str) -> bool {
             .all(|b| b == b'\t' || (0x20..=0x7e).contains(&b))
 }
 
+fn http1_header_rank(name: &str) -> u8 {
+    if name.eq_ignore_ascii_case("accept") {
+        0
+    } else if name.eq_ignore_ascii_case("content-type") {
+        1
+    } else if name.eq_ignore_ascii_case("host") {
+        2
+    } else if name.eq_ignore_ascii_case("content-length") {
+        4
+    } else if name.eq_ignore_ascii_case("c-seq") {
+        5
+    } else if name.eq_ignore_ascii_case("connection") {
+        6
+    } else {
+        3
+    }
+}
+
+/// Derive the `Host` header value for `url`, omitting `:443` on plaintext
+/// `http://` WeChat CDN endpoints so `Host` carries the bare IP as in `sns_wire.rs`.
+pub(crate) fn http_host_header(url: &Url) -> Result<String> {
+    let raw_host = url
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("Missing HTTP request host"))?;
+    Ok(match url.port() {
+        Some(443) if url.scheme() == "http" => raw_host.to_owned(),
+        Some(port) => format!("{raw_host}:{port}"),
+        None => raw_host.to_owned(),
+    })
+}
+
+/// Validate caller headers and return the full HTTP/1.1 header sequence in the
+/// observed official order (`Accept`, `Content-Type`, `Host`, other headers,
+/// `Content-Length`, `C-Seq`, `Connection: close`) plus whether `Connection: close`
+/// is active.
+pub(crate) fn ordered_http1_headers(
+    request: &HttpRequest,
+    always_close: bool,
+) -> Result<(Vec<(String, String)>, bool)> {
+    let host_header = http_host_header(&request.url)?;
+    let mut force_close = always_close;
+    let mut headers = Vec::with_capacity(request.headers.len() + 3);
+    headers.push(("Host".to_owned(), host_header));
+    for (name, value) in &request.headers {
+        check_request_header(name, value)?;
+        if name.eq_ignore_ascii_case("connection") {
+            force_close = true;
+            continue;
+        }
+        headers.push((name.clone(), value.clone()));
+    }
+    if request.method == HttpMethod::Post || !request.body.is_empty() {
+        let len = request.body.len().to_string();
+        headers.push(("Content-Length".to_owned(), len));
+    }
+    if force_close {
+        headers.push(("Connection".to_owned(), "close".to_owned()));
+    }
+    headers.sort_by_key(|(name, _)| http1_header_rank(name));
+    Ok((headers, force_close))
+}
+
 fn format_http_request(request: &HttpRequest) -> Result<(String, u16, Vec<u8>)> {
     ensure!(
         request.url.scheme() == "http",
@@ -766,10 +828,6 @@ fn format_http_request(request: &HttpRequest) -> Result<(String, u16, Vec<u8>)> 
     );
     let port = request.url.port_or_known_default().unwrap_or(80);
     ensure!(port != 0, "Invalid HTTP request port");
-    let host_header = match request.url.port() {
-        Some(p) if p != 80 => format!("{raw_host}:{p}"),
-        _ => raw_host.to_string(),
-    };
     let mut target = request.url.path().to_string();
     if target.is_empty() {
         target.push('/');
@@ -782,27 +840,19 @@ fn format_http_request(request: &HttpRequest) -> Result<(String, u16, Vec<u8>)> 
         target.starts_with('/') && !target.bytes().any(|b| b <= 0x20 || b >= 0x7f),
         "Invalid HTTP request target"
     );
+    let (headers, _) = ordered_http1_headers(request, true)?;
     let mut wire = Vec::with_capacity(256 + request.body.len());
     wire.extend_from_slice(request.method.as_str().as_bytes());
     wire.push(b' ');
     wire.extend_from_slice(target.as_bytes());
-    wire.extend_from_slice(b" HTTP/1.1\r\nHost: ");
-    wire.extend_from_slice(host_header.as_bytes());
-    wire.extend_from_slice(b"\r\n");
-    if request.method == HttpMethod::Post || !request.body.is_empty() {
-        wire.extend_from_slice(format!("Content-Length: {}\r\n", request.body.len()).as_bytes());
-    }
-    for (name, value) in &request.headers {
-        check_request_header(name, value)?;
-        if name.eq_ignore_ascii_case("connection") {
-            continue;
-        }
+    wire.extend_from_slice(b" HTTP/1.1\r\n");
+    for (name, value) in &headers {
         wire.extend_from_slice(name.as_bytes());
         wire.extend_from_slice(b": ");
         wire.extend_from_slice(value.as_bytes());
         wire.extend_from_slice(b"\r\n");
     }
-    wire.extend_from_slice(b"Connection: close\r\n\r\n");
+    wire.extend_from_slice(b"\r\n");
     wire.extend_from_slice(&request.body);
     Ok((connect_host, port, wire))
 }

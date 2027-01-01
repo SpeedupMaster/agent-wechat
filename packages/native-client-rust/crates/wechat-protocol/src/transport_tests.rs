@@ -150,11 +150,18 @@ async fn http_over_stream_handles_post_content_length_and_headers() {
     assert_eq!(response.header("x-test"), Some("ok"));
     assert!(*streams.closed.lock().unwrap());
     let sent = String::from_utf8(streams.written.lock().unwrap().clone()).unwrap();
-    assert!(sent.starts_with(
-        "POST /mmtls/01020304 HTTP/1.1\r\nHost: short.weixin.qq.com\r\nContent-Length: 4\r\n"
-    ));
-    assert_eq!(sent.matches("Connection: close").count(), 1);
-    assert!(sent.ends_with("\r\n\r\nping"));
+    assert_eq!(
+        sent,
+        concat!(
+            "POST /mmtls/01020304 HTTP/1.1\r\n",
+            "Content-Type: application/octet-stream\r\n",
+            "Host: short.weixin.qq.com\r\n",
+            "Upgrade: mmtls\r\n",
+            "Content-Length: 4\r\n",
+            "Connection: close\r\n\r\n",
+            "ping",
+        )
+    );
 }
 
 #[tokio::test]
@@ -165,12 +172,17 @@ async fn http_over_stream_decodes_byte_split_chunked_body_and_enforces_budget() 
         .map(|&b| ReadOutcomeOrBytes::Data(vec![b]))
         .collect();
     let streams = Arc::new(SingleStreamTransport::new("203.0.113.10", 443, reads));
-    let client = HttpOverStream::new(streams, Arc::new(FakeClock::new(1_700_000_000_000)));
+    let client = HttpOverStream::new(streams.clone(), Arc::new(FakeClock::new(1_700_000_000_000)));
     let response = client
         .send(HttpRequest {
             method: HttpMethod::Post,
             url: Url::parse("http://203.0.113.10:443/download").unwrap(),
-            headers: vec![],
+            headers: vec![
+                ("Accept".into(), "*/*".into()),
+                ("Content-Type".into(), "application/octet-stream".into()),
+                ("User-Agent".into(), "MicroMessenger Client".into()),
+                ("C-Seq".into(), "7".into()),
+            ],
             body: vec![],
             timeout: Duration::from_secs(5),
             max_response_bytes: 11,
@@ -178,6 +190,20 @@ async fn http_over_stream_decodes_byte_split_chunked_body_and_enforces_budget() 
         .await
         .unwrap();
     assert_eq!(response.body, b"hello world");
+    let sent_cdn = String::from_utf8(streams.written.lock().unwrap().clone()).unwrap();
+    assert_eq!(
+        sent_cdn,
+        concat!(
+            "POST /download HTTP/1.1\r\n",
+            "Accept: */*\r\n",
+            "Content-Type: application/octet-stream\r\n",
+            "Host: 203.0.113.10\r\n",
+            "User-Agent: MicroMessenger Client\r\n",
+            "Content-Length: 0\r\n",
+            "C-Seq: 7\r\n",
+            "Connection: close\r\n\r\n",
+        )
+    );
 
     let over_reads = vec![ReadOutcomeOrBytes::Data(raw.to_vec())];
     let streams = Arc::new(SingleStreamTransport::new("203.0.113.10", 443, over_reads));

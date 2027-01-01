@@ -340,16 +340,12 @@ impl NativeHttpTransport {
             HttpMethod::Get => reqwest::Method::GET,
             HttpMethod::Post => reqwest::Method::POST,
         };
-        let mut checked_headers = Vec::with_capacity(request.headers.len());
-        let mut force_fresh = false;
-        for (name, value) in &request.headers {
-            super::check_request_header(name, value)?;
-            if name.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close") {
-                force_fresh = true;
-            }
+        let (ordered, force_fresh) = super::ordered_http1_headers(&request, false)?;
+        let mut checked_headers = Vec::with_capacity(ordered.len());
+        for (name, value) in ordered {
             let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
                 .context("Invalid HTTP request header name")?;
-            let value = reqwest::header::HeaderValue::from_str(value)
+            let value = reqwest::header::HeaderValue::from_str(&value)
                 .context("Invalid HTTP request header value")?;
             checked_headers.push((name, value));
         }
@@ -1261,16 +1257,28 @@ mod tests {
             .unwrap();
         assert_eq!(response.status, 200);
         let head = captured.lock().unwrap().clone();
-        for expected in [
-            "\r\nHost: ",
+        let ordered = [
+            "\r\nAccept: */*",
             "\r\nContent-Type: application/octet-stream",
+            "\r\nHost: ",
             "\r\nUser-Agent: MicroMessenger Client",
             "\r\nUpgrade: mmtls",
-            "\r\nAccept: */*",
-            "\r\nC-Seq: 42",
             "\r\nContent-Length: 4",
-        ] {
-            assert!(head.contains(expected), "missing {expected:?} in:\n{head}");
+            "\r\nC-Seq: 42",
+        ];
+        let mut last_pos = 0;
+        for expected in ordered {
+            let pos = head
+                .find(expected)
+                .unwrap_or_else(|| panic!("missing {expected:?} in:\n{head}"));
+            assert!(
+                pos >= last_pos,
+                "header {expected:?} out of canonical order in:\n{head}"
+            );
+            last_pos = pos;
         }
+        let cdn_url = Url::parse("http://203.0.113.10:443/upload").unwrap();
+        let cdn_host = super::super::http_host_header(&cdn_url).unwrap();
+        assert_eq!(cdn_host, "203.0.113.10");
     }
 }

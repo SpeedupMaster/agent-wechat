@@ -59,10 +59,10 @@ async fn short_exchange_inner(
             method: HttpMethod::Post,
             url,
             headers: vec![
+                ("Accept".into(), "*/*".into()),
                 ("Content-Type".into(), "application/octet-stream".into()),
                 ("User-Agent".into(), "MicroMessenger Client".into()),
                 ("Upgrade".into(), "mmtls".into()),
-                ("Accept".into(), "*/*".into()),
                 ("Cache-Control".into(), "no-cache".into()),
                 ("Connection".into(), "close".into()),
             ],
